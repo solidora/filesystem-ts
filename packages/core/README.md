@@ -1,0 +1,208 @@
+# @solidora/filesystem
+
+[![npm](https://img.shields.io/npm/v/@solidora%2Ffilesystem.svg?cacheSeconds=43200)](https://npmx.dev/package/@solidora/filesystem)
+[![jsr](https://img.shields.io/jsr/v/@solidora/filesystem?cacheSeconds=43200)](https://jsr.io/@solidora/filesystem)
+[![license](https://img.shields.io/npm/l/@solidora/filesystem?cacheSeconds=43200)](https://github.com/solidora/filesystem-ts/blob/main/LICENSE)
+
+<p align="center">
+  <a href="https://solidora.github.io"><img alt="Solidora" src="https://solidora.github.io/solidora-mark.svg" height="128"></a>
+</p>
+
+`@solidora/filesystem` makes the filesystem an injectable dependency. Code that needs files receives a provider instead of importing `node:fs`. The system's files in production. Files in memory in tests, with the failures you declare: a full disk, a refused permission.
+
+ESM and CommonJS, tree-shakable, without dependencies, for Node, Deno and Bun. The in-memory provider also runs in browsers and Workers.
+
+**`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES; use it with caution!**
+
+> [!IMPORTANT]
+> `file.write()` **appends** to an existing file unless you say otherwise, so that losing content is always explicit: replace it with `{ whenExists: "replace" }`.
+
+## Install
+
+```bash
+npm install @solidora/filesystem
+```
+
+```bash
+deno add jsr:@solidora/filesystem
+```
+
+## Quick start
+
+```ts
+import { createFilesystemProvider, type IFileReader, type IFileWriter } from "@solidora/filesystem";
+
+async function archive(files: IFileReader<"text"> & IFileWriter, path: string) {
+  const text = await files.read(path);
+  await files.write("archive.txt", `${text}\n`); // added to the end
+}
+
+const filesystem = createFilesystemProvider().asNative().create();
+await archive(filesystem.file, "notes.txt");
+```
+
+In tests, declare the files:
+
+```ts
+import { createFilesystemProvider } from "@solidora/filesystem/deterministic";
+
+const filesystem = createFilesystemProvider()
+  .asArranged((arrange) =>
+    arrange.withInitialEntriesFor("/", (entries) =>
+      entries
+        .withFile({ path: "notes.txt", content: "second" })
+        .withFile({ path: "archive.txt", content: "first\n" }),
+    ),
+  )
+  .create();
+await archive(filesystem.file, "notes.txt");
+expect(await filesystem.file.read("archive.txt")).toBe("first\nsecond\n");
+```
+
+## Operations
+
+A provider has three groups of operations. `entry` holds those that work the same on a file and on a directory.
+
+| Operation                   | What it does                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `file.read(path, { as })`   | The whole file, as `"text"` (default) or `"bytes"`                                                         |
+| `file.stream(path, { as })` | The file piece by piece, as `"text"` (default), `"bytes"` or `"lines"`                                     |
+| `file.write(path, content)` | Writes text, bytes, or a stream of them. `whenExists`: `"append"`, `"replace"`, `"throw"`                  |
+| `directory.create(path)`    | Creates a directory; with `{ recursive: true }`, its parents too                                           |
+| `directory.list(path)`      | The `{ name, kind }` of each entry, sorted by name                                                         |
+| `directory.stream(path)`    | The same one at a time, in no promised order                                                               |
+| `entry.getInfo(path)`       | `kind`, `modifiedTimestamp`, `permissions`, and the `size` of a file                                       |
+| `entry.move(from, to)`      | Moves or renames. `whenExists`: `"throw"`, `"replace"`                                                     |
+| `entry.copy(from, to)`      | Copies content and permissions; a directory needs `{ recursive: true }`. `whenExists` as `move`            |
+| `entry.remove(path)`        | Removes a file or an empty directory; any with `{ recursive: true }`. `whenMissing`: `"throw"`, `"ignore"` |
+
+For each option, the first value is the default. Paths are absolute, or relative to the current directory.
+
+Code that needs one operation asks for its narrow role, e.g. `IFileReader<"text">`, `IDirectoryLister` or `IEntryRemover`.
+
+### Large files and directories
+
+`stream` never holds everything in memory, and `write` takes what it gives:
+
+```ts
+for await (const line of filesystem.file.stream("access.log", { as: "lines" })) count(line);
+for await (const { name } of filesystem.directory.stream("cache")) visit(name);
+
+await filesystem.file.write("all.log", filesystem.file.stream("today.log", { as: "bytes" }));
+```
+
+The file is opened when the loop starts, and closed when it ends, even early.
+
+### Text
+
+Text is UTF-8. As in Node, bytes that are not valid UTF-8 are read as U+FFFD: read files that may not be text as `"bytes"`.
+
+### Moving and copying
+
+Both use the system's own calls, which are fast and don't go through your program. Where the system has none, such as moving to another disk, the content is copied piece by piece, and `move` removes the original once the copy is complete. `whenExists: "replace"` lets `move` replace a file by a file, or an empty directory by a directory; `copy` then replaces files and adds to directories.
+
+## Errors
+
+Every failed operation throws a `FilesystemError`, the same in every mode:
+
+```ts
+import { FilesystemError } from "@solidora/filesystem";
+
+try {
+  await filesystem.file.read("settings.json");
+} catch (error) {
+  if (!(error instanceof FilesystemError) || error.reason !== "notFound") throw error;
+}
+```
+
+- `reason`: `"notFound"`, `"alreadyExists"`, `"notAFile"`, `"notADirectory"`, `"notEmpty"`, `"permissionDenied"`, `"noSpace"`, or `"other"`;
+- `operation`, e.g. `"file.read"`, and `path`;
+- `cause`: the system's own error, if there is one.
+
+A wrong argument throws a `TypeError`.
+
+## Native provider
+
+`createFilesystemProvider().asNative()` uses the system's files, through `node:fs`. It can start by writing files and directories, when `create()` is called:
+
+```ts
+createFilesystemProvider()
+  .asNative((native) =>
+    native
+      .withInitialEntriesFor("data", (entries) =>
+        entries
+          .withFile({ path: "settings.json", content: "{}" })
+          .withDirectory({ path: "logs" }, (logs) =>
+            logs.withFile({ path: "today.log", content: "" }),
+          ),
+      )
+      .withExistingEntries("keep"),
+  )
+  .create();
+```
+
+`withExistingEntries()` says what to do with those that are already on the disk:
+
+- `"throw"` (default), before anything is written;
+- `"keep"` them as they are, adding what is missing;
+- `{ file, directory }` for each kind, where `file` can also be `"replace"`. Directories are never replaced.
+
+A file or directory can have its own `whenExists`. If writing fails halfway, what was written stays.
+
+`withInitialEntriesFor({ path: "data", whenMissing }, …)` says what to do when the starting directory itself doesn't exist: `"createWithParents"` (default), `"create"` it alone, or `"throw"`.
+
+Browsers have no `node:fs`: the package loads there, and `create()` throws a `TypeError`. Workers can write in `/tmp` only, for the time of one request.
+
+## Arranged provider
+
+`@solidora/filesystem/deterministic` keeps files in memory. Paths use `/` on every system, and nothing touches the disk. Each `create()` starts again from the declared entries.
+
+```ts
+createFilesystemProvider()
+  .asArranged((arrange) =>
+    arrange
+      .withCurrentDirectory("/home/ana") // "/" by default
+      .withClock(time.clock) // dates the changes; 0 without a clock
+      .withInitialEntriesFor("photos", (entries) =>
+        entries
+          .withFile({ path: "cat.jpg", content: bytes, modifiedTimestamp: 1_767_225_600_000 })
+          .withDirectory({ path: "2026" }),
+      ),
+  )
+  .create();
+```
+
+`withInitialEntriesFor()` works as in native mode, and a function typed `(entries: IInitialEntries) => IInitialEntries` can be given to both. The clock is any `{ timestampNow(): number }`, such as a [`@solidora/time`](https://npmx.dev/package/@solidora/time) provider's `clock`.
+
+`permissions` can be declared on files and directories. They are only what `getInfo` returns: to refuse an operation, declare a failure.
+
+### Failures
+
+A failure can be declared with its file or directory, for a path that may not exist yet, or for every path:
+
+```ts
+createFilesystemProvider()
+  .asArranged((arrange) =>
+    arrange
+      .withInitialEntriesFor("/data", (entries) =>
+        entries.withFile({
+          path: "secret.txt",
+          content: "",
+          failures: [{ operation: "file.read", reason: "permissionDenied" }],
+        }),
+      )
+      .withFailure({ operation: "file.write", path: "/data/report.txt", reason: "noSpace" })
+      .withFailure({ operation: "entry.remove", reason: "other", times: 2 }),
+  )
+  .create();
+```
+
+`times` is how many calls fail before the operation works again; without it, they all do. A failure for the path itself comes before one for every path. `entry.move` and `entry.copy` take `from` instead of `path`.
+
+## Compatibility
+
+[See compatibility](https://solidora.github.io/typescript/#compatibility)
+
+## License
+
+[MIT](https://github.com/solidora/filesystem-ts/blob/main/LICENSE)
