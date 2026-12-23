@@ -31,6 +31,10 @@
   "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
+  "browser": {
+    "node:fs": false,
+    "node:path": false
+  },
   "types": "./dist/index.d.cts",
   "typesVersions": {
     "*": {
@@ -41,14 +45,6 @@
   },
   "exports": {
     ".": {
-      "workerd": {
-        "import": "./dist/index.web.mjs",
-        "require": "./dist/index.web.cjs"
-      },
-      "browser": {
-        "import": "./dist/index.web.mjs",
-        "require": "./dist/index.web.cjs"
-      },
       "import": "./dist/index.mjs",
       "require": "./dist/index.cjs"
     },

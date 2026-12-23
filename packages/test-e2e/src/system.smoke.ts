@@ -1,13 +1,12 @@
-// The native provider, from the package's main entry. Browsers have no node:fs: there the entry
-// must load, and only create() throw.
+// The native provider, from the package's main entry. Bundles for browsers and Workers get an empty
+// node:fs: there the entry must load, and only create() throw.
 import { createFilesystemProvider } from "@solidora/filesystem";
 import { check, checkSteps, checkThrows, scenario } from "./scenario.ts";
 
-const runtime = globalThis as { Deno?: unknown; process?: { versions?: { node?: string } } };
-const hasFilesystem = runtime.Deno !== undefined || runtime.process?.versions?.node !== undefined;
+const { navigator } = globalThis as { navigator?: { userAgent?: string } };
+const hasFilesystem = !/^(Mozilla|Cloudflare-Workers)/.test(navigator?.userAgent ?? "");
 
 async function checkOnDisk(): Promise<void> {
-  // The only directory Workers can write to.
   const root = `/tmp/solidora-smoke-${Date.now()}-${Math.random()}`;
   const filesystem = createFilesystemProvider()
     .asNative((native) =>

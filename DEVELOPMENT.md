@@ -52,9 +52,8 @@ the same reasons, in the same cases. `packages/core/test/contract.test.ts` runs 
 disk and in memory; a behavior both modes have belongs there, and only what one mode alone has goes
 in `native.test.ts` or `arranged.test.ts`.
 
-## Runtimes without node:fs
+## Browsers
 
-`src/index.ts` imports `node:fs`. A browser can't load that, so the `workerd` and `browser`
-conditions of the package's exports lead to `src/index.web.ts`, which looks for `node:fs` when
-`create()` is called and throws if there is none. `vp pack` writes these conditions, from
-`packages/core/vite.config.ts`. Nothing `src/deterministic.ts` imports may import a Node module.
+`src/index.ts` imports `node:fs` and `node:path`, which browsers don't have. The `browser` field of
+`packages/core/package.json` makes bundlers replace both by empty modules there, so the main entry
+loads and `create()` throws. Nothing `src/deterministic.ts` imports may import a Node module.

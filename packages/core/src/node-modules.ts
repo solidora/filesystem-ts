@@ -4,21 +4,15 @@ export interface INodeModules {
   readonly path: typeof import("node:path");
 }
 
-type GetBuiltinModule = (id: string) => unknown;
-
 /**
- * Loads the Node modules where they can't be imported: a static import of `node:fs` would keep
- * browsers from loading the module at all.
- * @throws {TypeError} If the runtime has no `node:fs`, as browsers.
+ * Checks `modules` are the real ones: the `browser` field of the package makes bundlers replace
+ * them by empty ones for browsers.
+ * @throws {TypeError} If they are empty.
  */
-export function loadNodeModules(): INodeModules {
-  const { process } = globalThis as { process?: { getBuiltinModule?: GetBuiltinModule } };
-  const fs = process?.getBuiltinModule?.("node:fs");
-  const path = process?.getBuiltinModule?.("node:path");
-  if (!fs || !path) {
+export function assertNodeModules({ fs }: INodeModules): void {
+  if (fs.promises === undefined) {
     throw new TypeError(
       "The native filesystem needs node:fs, which this runtime doesn't have. @solidora/filesystem/deterministic works everywhere",
     );
   }
-  return { fs, path } as INodeModules;
 }

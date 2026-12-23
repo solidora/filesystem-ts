@@ -12,8 +12,16 @@ import {
 
 /** Starts building a native filesystem provider: `asNative()` uses the system's filesystem. */
 export function createFilesystemProvider(): IFilesystemProviderBuilder {
-  return createNativeFilesystemProvider(() => ({ fs, path }));
+  return createNativeFilesystemProvider({ fs, path });
 }
 
 export * from "./common.ts";
-export type * from "./native.ts";
+export type {
+  IExistingEntriesBehavior,
+  IFilesystemProviderBuilder,
+  INativeFilesystemOptions,
+  INativeFilesystemProviderBuilder,
+  INativeInitialDirectory,
+  INativeInitialFile,
+} from "./system-builder.ts";
+export type { ExistingDirectoryBehavior, ExistingFileBehavior } from "./native-initial-entries.ts";

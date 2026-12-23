@@ -151,7 +151,7 @@ A file or directory can have its own `whenExists`. If writing fails halfway, wha
 
 `withInitialEntriesFor({ path: "data", whenMissing }, …)` says what to do when the starting directory itself doesn't exist: `"createWithParents"` (default), `"create"` it alone, or `"throw"`.
 
-Browsers have no `node:fs`: the package loads there, and `create()` throws a `TypeError`. Workers can write in `/tmp` only, for the time of one request.
+It needs `node:fs`, so Node, Deno or Bun. In browsers the package loads, and `create()` throws a `TypeError`.
 
 ## Arranged provider
 

@@ -57,7 +57,7 @@ export class NativeFilesystem implements IFilesystemBackend {
   }
 
   async createDirectory(path: string, recursive: boolean): Promise<void> {
-    // Not left to mkdir: Workers accept any existing directory, and Bun 1.1 an existing file.
+    // Not left to mkdir alone: when recursive, Bun 1.1 accepts an existing file.
     const existing = await this.#fs.stat(path).catch(undefinedIfMissing);
     if (existing !== undefined && !(recursive && existing.isDirectory())) {
       throw new EntryError("alreadyExists");

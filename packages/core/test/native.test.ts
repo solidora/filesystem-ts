@@ -11,7 +11,6 @@ import {
   type IFilesystemProvider,
   type INativeFilesystemOptions,
 } from "../src/index.ts";
-import { createFilesystemProvider as createWebProvider } from "../src/index.web.ts";
 import type { INodeModules } from "../src/node-modules.ts";
 import { createNativeFilesystemProvider } from "../src/system-builder.ts";
 import { collect, errorOf, expectFailure } from "./helpers.ts";
@@ -25,7 +24,6 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(tmpdir(), "solidora-filesystem-"));
 });
 afterEach(() => {
-  vi.unstubAllGlobals();
   fs.rmSync(root, { recursive: true });
 });
 
@@ -35,9 +33,7 @@ const systemError = (code: string): Error => Object.assign(new Error(code), { co
 function providerWith(replaced: Partial<typeof fs.promises>): IFilesystemProvider {
   const promises = { ...fs.promises, ...replaced };
   const modules = { fs: { ...fs, promises }, path } as INodeModules;
-  return createNativeFilesystemProvider(() => modules)
-    .asNative()
-    .create();
+  return createNativeFilesystemProvider(modules).asNative().create();
 }
 
 const failWith = (code: string) => (): Promise<never> => Promise.reject(systemError(code));
@@ -467,7 +463,7 @@ describe("initial entries on the disk", () => {
       },
     });
     const createOn = (code: string, whenExists: "keep" | "throw"): IFilesystemProvider =>
-      createNativeFilesystemProvider(() => appearing(code))
+      createNativeFilesystemProvider(appearing(code))
         .asNative((options) =>
           options.withInitialEntriesFor(root, (entries) =>
             entries.withFile({ path: "a", content: "", whenExists }),
@@ -534,28 +530,10 @@ describe("initial entries on the disk", () => {
   });
 });
 
-describe("web entry", () => {
-  test("uses the runtime's own node:fs where there is one", async () => {
-    fs.writeFileSync(at("a"), "a");
-    const modules: Record<string, unknown> = { "node:fs": fs, "node:path": path };
-    vi.stubGlobal("process", { getBuiltinModule: (id: string) => modules[id] });
-    const provider = createWebProvider().asNative().create();
-    expect(await provider.file.read(at("a"))).toBe("a");
-  });
-
-  test("throws on create() where there is none", () => {
-    for (const process of [undefined, {}, { getBuiltinModule: () => undefined }]) {
-      vi.stubGlobal("process", process);
-      const builder = createWebProvider().asNative();
-      expect(() => builder.create()).toThrow(TypeError);
-      expect(() => builder.create()).toThrow("needs node:fs, which this runtime doesn't have");
-    }
-  });
-
-  test("throws on create() where node:path is missing", () => {
-    vi.stubGlobal("process", { getBuiltinModule: (id: string) => id === "node:fs" && fs });
-    expect(() => createWebProvider().asNative().create()).toThrow(TypeError);
-  });
+test("create() throws where bundlers left node:fs empty, as in browsers", () => {
+  const builder = createNativeFilesystemProvider({ fs: {}, path: {} } as INodeModules).asNative();
+  expect(() => builder.create()).toThrow(TypeError);
+  expect(() => builder.create()).toThrow("needs node:fs, which this runtime doesn't have");
 });
 
 test("FilesystemError can be built for one's own tests", () => {

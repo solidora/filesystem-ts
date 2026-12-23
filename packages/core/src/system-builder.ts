@@ -16,7 +16,7 @@ import {
   type IExistingDefaults,
   type INativeSettings,
 } from "./native-initial-entries.ts";
-import type { INodeModules } from "./node-modules.ts";
+import { assertNodeModules, type INodeModules } from "./node-modules.ts";
 import type { IFilesystemProvider } from "./types.ts";
 import { assertObject, assertOneOf, configureWith } from "./validation.ts";
 
@@ -139,18 +139,19 @@ class NativeFilesystemOptions {
 const NATIVE_EXAMPLE = '(native) => native.withInitialEntriesFor("data", entries)';
 
 class NativeFilesystemProviderBuilder implements INativeFilesystemProviderBuilder {
-  readonly #load: () => INodeModules;
+  readonly #node: INodeModules;
   readonly #groups: readonly IInitialGroup<FileSettings, DirectorySettings>[];
   readonly #existing: IExistingDefaults;
 
-  constructor(load: () => INodeModules, { groups, existing }: NativeFilesystemOptions) {
-    this.#load = load;
+  constructor(node: INodeModules, { groups, existing }: NativeFilesystemOptions) {
+    this.#node = node;
     this.#groups = [...groups];
     this.#existing = existing;
   }
 
   create(): IFilesystemProvider {
-    const node = this.#load();
+    const node = this.#node;
+    assertNodeModules(node);
     new InitialEntriesWriter(node, this.#existing).write(
       planInitialEntries(this.#groups, node.path),
     );
@@ -158,17 +159,15 @@ class NativeFilesystemProviderBuilder implements INativeFilesystemProviderBuilde
   }
 }
 
-/** Starts building a native filesystem provider on the Node modules `load` returns. */
-export function createNativeFilesystemProvider(
-  load: () => INodeModules,
-): IFilesystemProviderBuilder {
+/** Starts building a native filesystem provider on the Node modules `node`. */
+export function createNativeFilesystemProvider(node: INodeModules): IFilesystemProviderBuilder {
   return {
     asNative(configure) {
       const options = new NativeFilesystemOptions();
       if (configure !== undefined) {
         configureWith("asNative", configure, options, NATIVE_EXAMPLE);
       }
-      return new NativeFilesystemProviderBuilder(load, options);
+      return new NativeFilesystemProviderBuilder(node, options);
     },
   };
 }
