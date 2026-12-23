@@ -3,6 +3,9 @@ import { createFilesystemProvider, type IFilesystemProvider } from "../src/deter
 
 // In memory only: on the disk, the system's own work would dominate the measurement.
 
+// Every asynchronous benchmark is an `async` function, not one returning a promise: CodSpeed only
+// awaits the former.
+
 /** Operations per benchmark iteration: one takes too little time to measure on its own. */
 const BATCH = 100;
 
@@ -34,9 +37,9 @@ describe("arranged provider", () => {
 
   test("small operations", async ({ bench }) => {
     await bench.compare(
-      bench("read a small file", () => repeat(() => file.read("/data/small.txt"))),
-      bench("list a directory", () => repeat(() => directory.list("/data/many"))),
-      bench("write, move and remove a file", () =>
+      bench("read a small file", async () => repeat(() => file.read("/data/small.txt"))),
+      bench("list a directory", async () => repeat(() => directory.list("/data/many"))),
+      bench("write, move and remove a file", async () =>
         repeat(async () => {
           await file.write("/data/new", "hello");
           await entry.move("/data/new", "/data/moved");
@@ -47,7 +50,7 @@ describe("arranged provider", () => {
 
   test("large files", async ({ bench }) => {
     await bench.compare(
-      bench("read a large file", () => file.read("/data/large.txt")),
+      bench("read a large file", async () => file.read("/data/large.txt")),
       bench("stream the lines of a large file", async () => {
         let count = 0;
         for await (const line of file.stream("/data/large.txt", { as: "lines" })) {
