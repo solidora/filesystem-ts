@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@solidora/filesystem/deterministic": ["./packages/core/src/deterministic"],
+      "@solidora/filesystem": ["./packages/core/src"]
+    }
+  },
+  "include": ["*.ts", "scripts/**/*.ts"]
+}

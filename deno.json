@@ -1,0 +1,6 @@
+{
+  "workspace": ["./packages/core"],
+  "compilerOptions": {
+    "lib": ["deno.ns", "dom", "esnext"]
+  }
+}

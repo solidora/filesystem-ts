@@ -1,0 +1,15 @@
+{
+  "name": "@solidora/filesystem",
+  "version": "0.0.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./deterministic": "./src/deterministic.ts"
+  },
+  "publish": {
+    "include": [
+      "src",
+      "LICENSE",
+      "README.md"
+    ]
+  }
+}

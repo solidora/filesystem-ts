@@ -1,6 +1,8 @@
-# @solidora
+# @solidora/filesystem
 
-## Solid core. Own state. Better tests.
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/solidora/filesystem-ts?utm_source=badge)
+
+## Solid filesystem. Own space. Better tests.
 
 <p align="center">
   <a href="https://solidora.github.io">
@@ -11,10 +13,17 @@
   </a>
 </p>
 
+Injectable files and directories for TypeScript and JavaScript: read, write, stream, list, move, copy and remove, through an `IFilesystemProvider`.  
+Swap in a deterministic provider when tests need files in memory, or a disk that fails on demand.
+
+**`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES!**
+
+See [packages/core](./packages/core) for the API and details.
+
 ## Compatibility
 
 [See compatibility](https://solidora.github.io/typescript/#compatibility)
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](https://github.com/solidora/filesystem-ts/blob/main/LICENSE)
