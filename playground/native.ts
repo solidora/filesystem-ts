@@ -1,5 +1,5 @@
 // Native mode, for production: the system's own files, through node:fs.
-import { createFilesystemProvider } from "@solidora/filesystem";
+import { createFilesystemProvider } from "./filesystem/index.mjs";
 import { addToJournal } from "./journal.ts";
 
 const { file, directory, entry } = createFilesystemProvider()

@@ -1,5 +1,5 @@
 // Arranged mode, for tests: files in memory, the same on every run. Nothing touches the disk.
-import { createFilesystemProvider } from "@solidora/filesystem/deterministic";
+import { createFilesystemProvider } from "./filesystem/deterministic.mjs";
 import { addToJournal } from "./journal.ts";
 
 const { file, directory } = createFilesystemProvider()
