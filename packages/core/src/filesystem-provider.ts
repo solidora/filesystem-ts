@@ -6,11 +6,12 @@ import type {
   FileFormat,
   FileStreamFormat,
   FilesystemOperation,
-  IAbortableOptions,
   IDirectoryItem,
   IDirectoryOperations,
   IEntryOperations,
   IFileOperations,
+  IFileReadOptions,
+  IFileStreamOptions,
   IFilesystemProvider,
 } from "./types.ts";
 import { assertPath, readChoice, readFlag, readSignal } from "./validation.ts";
@@ -63,7 +64,10 @@ export function createProvider(
   }
 
   const file = {
-    read: async (path: string, options?: IAbortableOptions): Promise<string | Uint8Array> => {
+    read: async (
+      path: string,
+      options?: Partial<IFileReadOptions<FileFormat>>,
+    ): Promise<string | Uint8Array> => {
       assertPath("The file.read path", path);
       const format = readChoice<FileFormat>("file.read", options, "as", ["text", "bytes"]);
       const signal = readSignal("file.read", options);
@@ -71,7 +75,10 @@ export function createProvider(
       const bytes = await run("file.read", () => backend.read(path, signal), path);
       return format === "text" ? decode(bytes) : bytes;
     },
-    stream: (path: string, options?: IAbortableOptions): AsyncIterable<string | Uint8Array> => {
+    stream: (
+      path: string,
+      options?: Partial<IFileStreamOptions<FileStreamFormat>>,
+    ): AsyncIterable<string | Uint8Array> => {
       assertPath("The file.stream path", path);
       const format = readChoice<FileStreamFormat>("file.stream", options, "as", [
         "text",
