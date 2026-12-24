@@ -1,5 +1,6 @@
 # @solidora/filesystem
 
+[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz_small.svg)](https://stackblitz.com/github/solidora/filesystem-ts/tree/main/playground)
 [![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/solidora/filesystem-ts?utm_source=badge)
 
 ## Solid filesystem. Own space. Better tests.
