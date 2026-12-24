@@ -172,11 +172,14 @@ describe("entry.copy", () => {
   });
 
   test("keeps permissions and inner links", async () => {
-    await native.entry.copy(at("source"), at("copy"), { recursive: true });
+    await native.entry.copy(at("source"), at("copy"), { withDescendants: true });
     expect(modeOf("copy/secret")).toBe(0o600);
     expect(modeOf("copy/inner")).toBe(0o500);
     expect(fs.readlinkSync(at("copy/link"))).toBe("secret");
-    await native.entry.copy(at("source"), at("copy"), { recursive: true, whenExists: "replace" });
+    await native.entry.copy(at("source"), at("copy"), {
+      withDescendants: true,
+      whenExists: "replace",
+    });
     expect(fs.readlinkSync(at("copy/link"))).toBe("secret");
   });
 
@@ -198,14 +201,14 @@ describe("entry.copy", () => {
   test("sees through links that lead inside the source", async () => {
     fs.symlinkSync("source", at("alias"));
     const copy = (): Promise<void> =>
-      native.entry.copy(at("source"), at("alias/copy"), { recursive: true });
+      native.entry.copy(at("source"), at("alias/copy"), { withDescendants: true });
     const error = await expectFailure(copy, "other", "entry.copy");
     expect(error.message).toContain("a directory can't go inside itself");
   });
 
   test("refuses to copy the root of the disk into itself", async () => {
     const copy = (): Promise<void> =>
-      native.entry.copy(path.parse(root).root, at("copy"), { recursive: true });
+      native.entry.copy(path.parse(root).root, at("copy"), { withDescendants: true });
     await expectFailure(copy, "other", "entry.copy");
     expect(fs.existsSync(at("copy"))).toBe(false);
   });
@@ -505,7 +508,7 @@ describe("initial entries on the disk", () => {
       [(o) => o.withInitialEntriesFor("", none), "withInitialEntriesFor()'s directory must be a"],
       [
         (o) => o.withInitialEntriesFor({ path: "a", whenMissing: as("keep") }, none),
-        'whenMissing must be "createWithParents", "create" or "throw"',
+        'whenMissing must be "createWithAncestors", "create" or "throw"',
       ],
       [
         (o) =>

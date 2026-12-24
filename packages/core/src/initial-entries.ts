@@ -17,7 +17,7 @@ export interface IInitialDirectory {
 }
 
 /**
- * Declares the files and directories of one directory. Missing parents are created, and declaring
+ * Declares the files and directories of one directory. Missing ancestors are created, and declaring
  * a path twice throws. Each mode sets what a file and a directory accept; a function typed
  * `(entries: IInitialEntries) => IInitialEntries` declares entries for both modes.
  */
@@ -43,17 +43,17 @@ export interface IInitialEntries<
 }
 
 /**
- * What to do when the starting directory doesn't exist yet: `"createWithParents"` also creates its
- * missing parents, `"create"` creates it alone and throws if its parent is missing, `"throw"`
+ * What to do when the starting directory doesn't exist yet: `"createWithAncestors"` also creates its
+ * missing ancestors, `"create"` creates it alone and throws if its parent is missing, `"throw"`
  * creates nothing and throws. What earlier `withInitialEntriesFor()` calls declare exists.
  */
-export type MissingDirectoryBehavior = "createWithParents" | "create" | "throw";
+export type MissingDirectoryBehavior = "createWithAncestors" | "create" | "throw";
 
 /** The directory `withInitialEntriesFor()` declares the entries of. */
 export interface IStartingDirectory {
   /** Absolute, or relative to the current directory. */
   readonly path: string;
-  /** What to do when the directory doesn't exist. Default `"createWithParents"`. */
+  /** What to do when the directory doesn't exist. Default `"createWithAncestors"`. */
   readonly whenMissing?: MissingDirectoryBehavior;
 }
 
@@ -145,10 +145,10 @@ export function readInitialGroup<TFile, TDirectory>(
 ): IInitialGroup<TFile, TDirectory> {
   const starting = typeof directory === "string" ? { path: directory } : directory;
   assertObject("withInitialEntriesFor()'s directory", starting);
-  const { path, whenMissing = "createWithParents" } = starting as Partial<IStartingDirectory>;
+  const { path, whenMissing = "createWithAncestors" } = starting as Partial<IStartingDirectory>;
   assertPath("withInitialEntriesFor()'s directory", path);
   assertOneOf("withInitialEntriesFor()'s whenMissing", whenMissing, [
-    "createWithParents",
+    "createWithAncestors",
     "create",
     "throw",
   ]);
@@ -177,7 +177,7 @@ export type InitialStep<TFile, TDirectory> =
     };
 
 /** Every directory above `path`, the closest first. */
-export function* parentsOf(path: string, { dirname }: IPathRules): Generator<string> {
+export function* ancestorsOf(path: string, { dirname }: IPathRules): Generator<string> {
   for (let at = path, up = dirname(at); up !== at; at = up, up = dirname(at)) yield up;
 }
 
@@ -208,7 +208,7 @@ export function planInitialEntries<TFile, TDirectory>(
   }
 
   for (const { kind, path } of steps) {
-    const holders = [...(kind === "start" ? [path] : []), ...parentsOf(path, rules)];
+    const holders = [...(kind === "start" ? [path] : []), ...ancestorsOf(path, rules)];
     const file = holders.find((holder) => kinds.get(holder) === "file");
     if (file !== undefined) {
       throw new TypeError(`"${file}" is declared as a file: it can't hold entries`);

@@ -46,17 +46,17 @@ export function readChoice<T extends string>(
   return value;
 }
 
-/** Reads the option `recursive`, `false` by default. */
-export function readRecursive(operation: string, options: object | undefined): boolean {
+/** Reads the option `name`, a boolean, `false` by default. */
+export function readFlag(operation: string, options: object | undefined, name: string): boolean {
   if (options === undefined) return false;
   assertObject(`The ${operation} options`, options);
-  const { recursive = false } = options as { recursive?: unknown };
-  if (typeof recursive !== "boolean") {
+  const { [name]: value = false } = options as Record<string, unknown>;
+  if (typeof value !== "boolean") {
     throw new TypeError(
-      `The ${operation} option recursive must be a boolean, not ${describe(recursive)}`,
+      `The ${operation} option ${name} must be a boolean, not ${describe(value)}`,
     );
   }
-  return recursive;
+  return value;
 }
 
 /**

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { createFilesystemProvider as createDeterministicProvider } from "../src/deterministic.ts";
 import {
   createFilesystemProvider,
+  type FilesystemErrorReason,
   type IFilesystemProvider,
   type IInitialEntries,
 } from "../src/index.ts";
@@ -211,21 +212,37 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
   });
 
   describe("directory.create", () => {
-    test("creates a directory, with its parents when recursive", async () => {
+    test("creates a directory, with its ancestors when asked", async () => {
       await filesystem.directory.create(at("a"));
-      await filesystem.directory.create(at("b/c/d"), { recursive: true });
-      await filesystem.directory.create(at("b/c"), { recursive: true });
+      await filesystem.directory.create(at("b/c/d"), { withAncestors: true });
       expect(await names("b/c")).toEqual(["d"]);
       expect(await names("a")).toEqual([]);
     });
 
+    test("keeps an existing directory when asked, never a file", async () => {
+      const keep = (path: string, withAncestors = false): Promise<void> =>
+        filesystem.directory.create(at(path), { withAncestors, whenExists: "keep" });
+      await Promise.all([keep("new"), keep("new"), keep("a/b", true), keep("a/b", true)]);
+      await filesystem.file.write(at("new/file"), "");
+      await keep("new");
+      expect(await names("")).toEqual(["a", "empty", "hello.txt", "new", "pictures"]);
+      expect(await names("new")).toEqual(["file"]);
+      await expectFailure(() => keep("hello.txt"), "alreadyExists", "directory.create");
+      await expectFailure(() => keep("missing/a"), "notFound", "directory.create");
+    });
+
     test("fails where a directory can't be", async () => {
-      const create = (path: string, recursive = false): Promise<void> =>
-        filesystem.directory.create(at(path), { recursive });
-      await expectFailure(() => create("a/b"), "notFound", "directory.create");
-      await expectFailure(() => create("empty"), "alreadyExists", "directory.create");
-      await expectFailure(() => create("hello.txt", true), "alreadyExists", "directory.create");
-      await expectFailure(() => create("hello.txt/a", true), "notADirectory", "directory.create");
+      const create = (path: string, withAncestors: boolean): Promise<void> =>
+        filesystem.directory.create(at(path), { withAncestors });
+      await expectFailure(() => create("a/b", false), "notFound", "directory.create");
+      for (const withAncestors of [false, true]) {
+        const fails = (path: string, reason: FilesystemErrorReason): Promise<unknown> =>
+          expectFailure(() => create(path, withAncestors), reason, "directory.create");
+        await fails("empty", "alreadyExists");
+        await fails("hello.txt", "alreadyExists");
+        await fails("hello.txt/a", "notADirectory");
+        await fails("hello.txt/a/b", "notADirectory");
+      }
     });
   });
 
@@ -340,8 +357,8 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       expect(await filesystem.file.read(at("hello.txt"))).toBe("héllo");
     });
 
-    test("copies a directory when recursive", async () => {
-      await filesystem.entry.copy(at("pictures"), at("photos"), { recursive: true });
+    test("copies a directory with its descendants", async () => {
+      await filesystem.entry.copy(at("pictures"), at("photos"), { withDescendants: true });
       expect(await names("photos")).toEqual(["2024", "cat.bin"]);
       expect(await filesystem.file.read(at("photos/2024/dog.bin"), { as: "bytes" })).toEqual(
         bytes(4),
@@ -355,8 +372,8 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     });
 
     test("replaces files and completes directories", async () => {
-      const options = { recursive: true, whenExists: "replace" } as const;
-      await filesystem.directory.create(at("photos/2024"), { recursive: true });
+      const options = { withDescendants: true, whenExists: "replace" } as const;
+      await filesystem.directory.create(at("photos/2024"), { withAncestors: true });
       await filesystem.file.write(at("photos/cat.bin"), "a longer old content");
       await filesystem.file.write(at("photos/2024/own.bin"), "own");
       await filesystem.entry.copy(at("pictures"), at("photos"), options);
@@ -370,9 +387,12 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     });
 
     test("copies a directory over its own parent", async () => {
-      await filesystem.directory.create(at("a/b/b"), { recursive: true });
+      await filesystem.directory.create(at("a/b/b"), { withAncestors: true });
       await filesystem.file.write(at("a/b/b/file"), "x");
-      await filesystem.entry.copy(at("a/b"), at("a"), { recursive: true, whenExists: "replace" });
+      await filesystem.entry.copy(at("a/b"), at("a"), {
+        withDescendants: true,
+        whenExists: "replace",
+      });
       expect(await names("a")).toEqual(["b"]);
       expect(await names("a/b")).toEqual(["b", "file"]);
     });
@@ -393,14 +413,14 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       ] as const;
       for (const [from, to, whenExists, reason] of failures) {
         const copy = (): Promise<void> =>
-          filesystem.entry.copy(at(from), at(to), { recursive: true, whenExists });
+          filesystem.entry.copy(at(from), at(to), { withDescendants: true, whenExists });
         await expectFailure(copy, reason, "entry.copy");
       }
     });
   });
 
   describe("entry.remove", () => {
-    test("removes files, empty directories, and whole ones when recursive", async () => {
+    test("removes files, empty directories, and whole ones with their descendants", async () => {
       await filesystem.entry.remove(at("hello.txt"));
       await filesystem.entry.remove(at("empty"));
       await expectFailure(
@@ -408,7 +428,7 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
         "notEmpty",
         "entry.remove",
       );
-      await filesystem.entry.remove(at("pictures"), { recursive: true });
+      await filesystem.entry.remove(at("pictures"), { withDescendants: true });
       expect(await names("")).toEqual([]);
     });
 
@@ -416,7 +436,7 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       const { entry } = filesystem;
       await expectFailure(() => entry.remove(at("missing")), "notFound", "entry.remove");
       await entry.remove(at("missing"), { whenMissing: "ignore" });
-      await entry.remove(at("missing/inside"), { recursive: true, whenMissing: "ignore" });
+      await entry.remove(at("missing/inside"), { withDescendants: true, whenMissing: "ignore" });
       await expectFailure(
         () => entry.remove(at("hello.txt/inside"), { whenMissing: "ignore" }),
         "notADirectory",
@@ -466,8 +486,12 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       [() => file.write("a", invalid(null)), "content must be a string or a Uint8Array"],
       [() => file.write(at("a"), piecesOf(invalid(1))), "content must be a string or a Uint8Array"],
       [
-        () => directory.create("a", { recursive: invalid("yes") }),
-        'The directory.create option recursive must be a boolean, not "yes"',
+        () => directory.create("a", { withAncestors: invalid("yes") }),
+        'The directory.create option withAncestors must be a boolean, not "yes"',
+      ],
+      [
+        () => directory.create("a", { whenExists: invalid("replace") }),
+        'directory.create option whenExists must be "throw" or "keep"',
       ],
       [() => directory.create("a", invalid(true)), "directory.create options must be an object"],
       [
@@ -475,16 +499,16 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
         'entry.move option whenExists must be "throw" or "replace"',
       ],
       [
-        () => entry.copy("a", "b", { recursive: invalid(1) }),
-        "entry.copy option recursive must be a boolean",
+        () => entry.copy("a", "b", { withDescendants: invalid(1) }),
+        "entry.copy option withDescendants must be a boolean",
       ],
       [
         () => entry.copy("a", "b", { whenExists: invalid("append") }),
         'entry.copy option whenExists must be "throw" or "replace"',
       ],
       [
-        () => entry.remove("a", { recursive: invalid(1) }),
-        "entry.remove option recursive must be a boolean",
+        () => entry.remove("a", { withDescendants: invalid(1) }),
+        "entry.remove option withDescendants must be a boolean",
       ],
       [
         () => entry.remove("a", { whenMissing: invalid("keep") }),

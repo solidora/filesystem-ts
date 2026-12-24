@@ -121,6 +121,13 @@ function copyNode(node: EntryNode, place: IPlace, replace: boolean, now: number)
   else copyDirectory(node, place, replace, now);
 }
 
+/** @throws {EntryError} Unless `existing` is a directory to keep. */
+function assertKept(existing: EntryNode, whenExists: "throw" | "keep"): void {
+  if (whenExists === "throw" || existing.kind !== "directory") {
+    throw new EntryError("alreadyExists");
+  }
+}
+
 const contains = (directory: string, path: string): boolean =>
   `${path}/`.startsWith(directory === "/" ? "/" : `${directory}/`);
 
@@ -160,13 +167,15 @@ export class MemoryFilesystem implements IFilesystemBackend {
     else for await (const piece of content) file.content.append(piece);
   }
 
-  async createDirectory(path: string, recursive: boolean): Promise<void> {
-    if (recursive) {
-      this.ensureDirectory(path);
-      return;
-    }
-    if (this.has(path)) throw new EntryError("alreadyExists");
-    this.#addDirectory(this.#place(path));
+  async createDirectory(
+    path: string,
+    withAncestors: boolean,
+    whenExists: "throw" | "keep",
+  ): Promise<void> {
+    const existing = this.#find(path);
+    if (existing !== undefined) assertKept(existing, whenExists);
+    else if (withAncestors) this.ensureDirectory(path);
+    else this.#addDirectory(this.#place(path));
   }
 
   async list(path: string): Promise<IDirectoryItem[]> {
@@ -205,22 +214,26 @@ export class MemoryFilesystem implements IFilesystemBackend {
   async copy(
     from: string,
     to: string,
-    recursive: boolean,
+    withDescendants: boolean,
     whenExists: "throw" | "replace",
   ): Promise<void> {
     const node = this.#get(from);
-    if (node.kind === "directory" && !recursive) {
-      throw new EntryError("notAFile", "a directory needs { recursive: true }");
+    if (node.kind === "directory" && !withDescendants) {
+      throw new EntryError("notAFile", "a directory needs { withDescendants: true }");
     }
     this.#assertOutside(node, from, to);
     copyNode(node, this.#place(to), whenExists === "replace", this.#now());
   }
 
-  async remove(path: string, recursive: boolean, whenMissing: "throw" | "ignore"): Promise<void> {
+  async remove(
+    path: string,
+    withDescendants: boolean,
+    whenMissing: "throw" | "ignore",
+  ): Promise<void> {
     if (whenMissing === "ignore" && !this.has(path)) return;
     const node = this.#get(path);
     const place = this.#place(path);
-    if (node.kind === "directory" && !recursive) assertEmpty(node);
+    if (node.kind === "directory" && !withDescendants) assertEmpty(node);
     take(place, this.#now());
   }
 
@@ -229,7 +242,7 @@ export class MemoryFilesystem implements IFilesystemBackend {
     return this.#find(path) !== undefined;
   }
 
-  /** Creates the directory `path` and its parents, where they are missing. */
+  /** Creates the directory `path` and its ancestors, where they are missing. */
   ensureDirectory(path: string, { permissions }: IInitialState = {}): void {
     let directory = this.#root;
     const names = namesOf(this.#resolve(path));

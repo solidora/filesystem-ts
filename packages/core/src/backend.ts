@@ -12,7 +12,11 @@ export interface IFilesystemBackend {
     content: Uint8Array | AsyncIterable<Uint8Array>,
     whenExists: "append" | "replace" | "throw",
   ): Promise<void>;
-  createDirectory(path: string, recursive: boolean): Promise<void>;
+  createDirectory(
+    path: string,
+    withAncestors: boolean,
+    whenExists: "throw" | "keep",
+  ): Promise<void>;
   /** In any order. */
   list(path: string): Promise<IDirectoryItem[]>;
   streamItems(path: string): AsyncIterable<IDirectoryItem>;
@@ -21,8 +25,8 @@ export interface IFilesystemBackend {
   copy(
     from: string,
     to: string,
-    recursive: boolean,
+    withDescendants: boolean,
     whenExists: "throw" | "replace",
   ): Promise<void>;
-  remove(path: string, recursive: boolean, whenMissing: "throw" | "ignore"): Promise<void>;
+  remove(path: string, withDescendants: boolean, whenMissing: "throw" | "ignore"): Promise<void>;
 }

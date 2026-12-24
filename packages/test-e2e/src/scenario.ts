@@ -65,7 +65,8 @@ export async function checkSteps(
   const namesIn = async (path: string): Promise<string> =>
     (await directory.list(path)).map(({ name }) => name).join();
 
-  await directory.create(`${root}/a/b`, { recursive: true });
+  await directory.create(`${root}/a/b`, { withAncestors: true });
+  await directory.create(`${root}/a/b`, { whenExists: "keep" });
   await file.write(`${root}/a/text`, "one\n");
   await file.write(`${root}/a/text`, "twé");
   check((await file.read(`${root}/a/text`)) === "one\ntwé", "write appends, read decodes");
@@ -95,7 +96,7 @@ export async function checkSteps(
   check(info.kind === "file" && info.size === large.length, "getInfo");
   check(info.permissions.owner.read, "permissions");
 
-  await entry.copy(`${root}/a`, `${root}/copy`, { recursive: true });
+  await entry.copy(`${root}/a`, `${root}/copy`, { withDescendants: true });
   check((await namesIn(`${root}/copy`)) === "b,text", "copy");
   await entry.move(`${root}/copy`, `${root}/moved`);
   await entry.remove(`${root}/large`);
@@ -110,15 +111,15 @@ export async function checkSteps(
     ["notAFile", () => file.read(`${root}/a`)],
     ["notADirectory", () => directory.list(`${root}/a/text`)],
     ["alreadyExists", () => directory.create(`${root}/a`)],
-    ["alreadyExists", () => directory.create(`${root}/a/text`, { recursive: true })],
+    ["alreadyExists", () => directory.create(`${root}/a/text`, { whenExists: "keep" })],
     ["alreadyExists", () => file.write(`${root}/a/text`, "", { whenExists: "throw" })],
     ["alreadyExists", () => entry.copy(`${root}/a/text`, `${root}/moved/text`)],
     ["alreadyExists", () => entry.move(`${root}/a/text`, `${root}/moved/text`)],
     ["notAFile", () => entry.move(`${root}/a/text`, `${root}/moved`, { whenExists: "replace" })],
     ["notEmpty", () => entry.remove(`${root}/a`)],
-    ["other", () => entry.copy(`${root}/a`, `${root}/a/b/c`, { recursive: true })],
+    ["other", () => entry.copy(`${root}/a`, `${root}/a/b/c`, { withDescendants: true })],
   ];
   for (const [reason, run] of failures) await checkRejects(run, reason, run.toString());
-  await entry.remove(root, { recursive: true });
+  await entry.remove(root, { withDescendants: true });
   await entry.remove(root, { whenMissing: "ignore" });
 }

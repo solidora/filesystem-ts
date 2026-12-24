@@ -19,7 +19,7 @@ async function checkOnDisk(): Promise<void> {
     check((await filesystem.file.read(`${root}/start/hello.txt`)) === "héllo", "initial file");
     await checkSteps(filesystem, `${root}/work`);
   } finally {
-    await filesystem.entry.remove(root, { recursive: true });
+    await filesystem.entry.remove(root, { withDescendants: true });
   }
 }
 

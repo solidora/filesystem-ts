@@ -123,15 +123,20 @@ export interface IDirectoryItem {
 
 /** Options of a directory's `create`. */
 export interface IDirectoryCreateOptions {
-  /** Also creates missing parents, and accepts a directory that already exists. Default `false`. */
-  readonly recursive?: boolean;
+  /** Also creates the missing directories above it. Default `false`. */
+  readonly withAncestors?: boolean;
+  /**
+   * What to do when something exists at `path`: `"throw"` a `FilesystemError` whose reason is
+   * `"alreadyExists"` (default), or `"keep"` an existing directory as it is. A file always throws.
+   */
+  readonly whenExists?: "throw" | "keep";
 }
 
 /** Creates directories. */
 export interface IDirectoryCreator {
   /**
    * Creates a directory.
-   * @throws {FilesystemError} If it can't be created, or exists without `recursive`.
+   * @throws {FilesystemError} If it can't be created.
    */
   readonly create: (path: string, options?: IDirectoryCreateOptions) => Promise<void>;
 }
@@ -242,8 +247,8 @@ export interface IEntryMover {
 
 /** Options of `copy`. */
 export interface IEntryCopyOptions {
-  /** Required to copy a directory. Default `false`. */
-  readonly recursive?: boolean;
+  /** Copies a directory with everything inside it, at any depth: required for one. Default `false`. */
+  readonly withDescendants?: boolean;
   /**
    * What to do when something exists at the destination: `"throw"` a `FilesystemError` whose reason
    * is `"alreadyExists"` (default), or `"replace"` existing files, a directory keeping its other
@@ -255,7 +260,7 @@ export interface IEntryCopyOptions {
 /** Copies entries. */
 export interface IEntryCopier {
   /**
-   * Copies a file, or a directory with `recursive`: content and permissions, with the system's own
+   * Copies a file, or a directory with `withDescendants`: content and permissions, with the system's own
    * copy, or piece by piece where the system doesn't support it.
    * @throws {FilesystemError} If it can't be copied.
    */
@@ -264,8 +269,11 @@ export interface IEntryCopier {
 
 /** Options of `remove`. */
 export interface IEntryRemoveOptions {
-  /** Required to remove a directory that is not empty. Default `false`. */
-  readonly recursive?: boolean;
+  /**
+   * Removes a directory with everything inside it, at any depth: required for one that is not empty.
+   * Default `false`.
+   */
+  readonly withDescendants?: boolean;
   /**
    * What to do when there is nothing at `path`: `"throw"` a `FilesystemError` whose reason is
    * `"notFound"` (default), or `"ignore"` it.
@@ -276,7 +284,7 @@ export interface IEntryRemoveOptions {
 /** Removes entries. */
 export interface IEntryRemover {
   /**
-   * Removes a file or an empty directory; a whole directory with `recursive`. A symbolic link is
+   * Removes a file or an empty directory; a whole directory with `withDescendants`. A symbolic link is
    * removed itself, not what it leads to.
    * @throws {FilesystemError} If it can't be removed.
    */
