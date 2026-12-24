@@ -1,4 +1,6 @@
+import type { Abortable } from "node:events";
 import type { Dirent } from "node:fs";
+import { assertNotAborted } from "./abort.ts";
 import type { IFilesystemBackend } from "./backend.ts";
 import { EntryError } from "./errors.ts";
 import {
@@ -48,9 +50,16 @@ export class NativeFilesystem implements IFilesystemBackend {
     this.#fs = node.fs.promises;
   }
 
-  async read(path: string): Promise<Uint8Array> {
-    const { buffer, byteOffset, byteLength } = await this.#fs.readFile(path);
-    return new Uint8Array(buffer, byteOffset, byteLength);
+  async read(path: string, signal: AbortSignal | undefined): Promise<Uint8Array> {
+    // The same signal, although Deno 1 declares it apart from Node's.
+    const options = { signal } as Abortable;
+    try {
+      const { buffer, byteOffset, byteLength } = await this.#fs.readFile(path, options);
+      return new Uint8Array(buffer, byteOffset, byteLength);
+    } catch (error) {
+      assertNotAborted(signal); // The system's own abort error hides the signal's reason.
+      throw error;
+    }
   }
 
   streamBytes(path: string): AsyncIterable<Uint8Array> {
@@ -106,7 +115,12 @@ export class NativeFilesystem implements IFilesystemBackend {
     return Object.freeze(kind === "file" ? { kind, size: stats.size, ...base } : { kind, ...base });
   }
 
-  async move(from: string, to: string, whenExists: "throw" | "replace"): Promise<void> {
+  async move(
+    from: string,
+    to: string,
+    whenExists: "throw" | "replace",
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
     if (whenExists === "throw" && (await lookUp(this.#node, to)) !== undefined) {
       await this.#fs.lstat(from); // A missing source comes first.
       throw new EntryError("alreadyExists");
@@ -115,7 +129,7 @@ export class NativeFilesystem implements IFilesystemBackend {
       await this.#fs.rename(from, to);
     } catch (error) {
       if (!isUnsupported(error)) throw error;
-      await moveByCopy(this.#node, from, to, whenExists === "replace");
+      await moveByCopy(this.#node, from, to, whenExists === "replace", signal);
     }
   }
 
@@ -124,6 +138,7 @@ export class NativeFilesystem implements IFilesystemBackend {
     to: string,
     withDescendants: boolean,
     whenExists: "throw" | "replace",
+    signal: AbortSignal | undefined,
   ): Promise<void> {
     const stats = await this.#fs.stat(from);
     if (stats.isDirectory()) {
@@ -132,7 +147,7 @@ export class NativeFilesystem implements IFilesystemBackend {
       }
       await assertOutside(this.#node, from, to);
     }
-    const options = { replace: whenExists === "replace", keepDates: false };
+    const options = { replace: whenExists === "replace", keepDates: false, signal };
     await copyEntry(this.#node, from, to, stats, options);
   }
 

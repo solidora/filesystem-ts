@@ -1,5 +1,6 @@
 import type { Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
+import { assertNotAborted } from "./abort.ts";
 import { PIECE_LENGTH } from "./content.ts";
 import { codeOf, EntryError } from "./errors.ts";
 import type { INodeModules } from "./node-modules.ts";
@@ -63,10 +64,11 @@ export async function assertOutside(
   }
 }
 
-/** How to copy: over existing files or not, and keeping when entries were modified or not. */
+/** How to copy: over existing files or not, keeping dates or not, and until when. */
 export interface ICopyOptions {
   readonly replace: boolean;
   readonly keepDates: boolean;
+  readonly signal: AbortSignal | undefined;
 }
 
 /** Copies the entry `stats` describes: links as links, directories with all they hold. */
@@ -77,9 +79,10 @@ export async function copyEntry(
   stats: Stats,
   options: ICopyOptions,
 ): Promise<void> {
+  assertNotAborted(options.signal);
   if (stats.isSymbolicLink()) return copyLink(node, from, to, options.replace);
   if (stats.isDirectory()) await copyDirectory(node, from, to, stats, options);
-  else if (stats.isFile()) await copyFile(node, from, to, stats, options.replace);
+  else if (stats.isFile()) await copyFile(node, from, to, stats, options);
   else throw new EntryError("notAFile", `"${from}" is neither a file nor a directory`);
   if (options.keepDates) await node.fs.promises.utimes(to, stats.atime, stats.mtime);
 }
@@ -134,14 +137,14 @@ async function copyFile(
   from: string,
   to: string,
   stats: Stats,
-  replace: boolean,
+  { replace, signal }: ICopyOptions,
 ): Promise<void> {
-  if (replace) return replaceFile(node, from, to, stats);
+  if (replace) return replaceFile(node, from, to, stats, signal);
   const fs = node.fs.promises;
   // Creates the file first, which fails if it exists: Deno 1 gets COPYFILE_EXCL wrong.
   await (await fs.open(to, "wx", 0o600)).close();
   try {
-    await copyContent(node, from, to, stats);
+    await copyContent(node, from, to, stats, signal);
   } catch (error) {
     await fs.rm(to, { force: true });
     throw error;
@@ -153,12 +156,13 @@ async function replaceFile(
   from: string,
   to: string,
   stats: Stats,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   const fs = node.fs.promises;
   const existing = await fs.realpath(to).catch(undefinedIfMissing);
   // Bun 1.1 and Deno 1 empty a file copied onto itself.
   if (existing !== undefined && existing === (await fs.realpath(from))) return;
-  await copyContent(node, from, to, stats);
+  await copyContent(node, from, to, stats, signal);
 }
 
 async function copyContent(
@@ -166,12 +170,13 @@ async function copyContent(
   from: string,
   to: string,
   stats: Stats,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   try {
     await node.fs.promises.copyFile(from, to);
   } catch (error) {
     if (!isUnsupported(error)) throw error;
-    await copyByPieces(node, from, to, stats);
+    await copyByPieces(node, from, to, stats, signal);
   }
 }
 
@@ -180,11 +185,15 @@ async function copyByPieces(
   from: string,
   to: string,
   stats: Stats,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   const fs = node.fs.promises;
   const handle = await fs.open(to, "w", 0o600);
   try {
-    for await (const piece of readPieces(node, from)) await writeAll(handle, piece);
+    for await (const piece of readPieces(node, from)) {
+      assertNotAborted(signal);
+      await writeAll(handle, piece);
+    }
     await fs.chmod(to, stats.mode);
   } catch (error) {
     await fs.unlink(to); // Half a file is worse than none.
@@ -200,10 +209,11 @@ export async function moveByCopy(
   from: string,
   to: string,
   replace: boolean,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   const stats = await node.fs.promises.lstat(from);
   if (replace) await makeRoom(node, to, stats);
-  await copyEntry(node, from, to, stats, { replace, keepDates: true });
+  await copyEntry(node, from, to, stats, { replace, keepDates: true, signal });
   await node.fs.promises.rm(from, { recursive: true });
 }
 

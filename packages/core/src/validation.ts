@@ -1,3 +1,5 @@
+import type { IAbortableOptions } from "./types.ts";
+
 const describe = (value: unknown): string =>
   typeof value === "string" ? JSON.stringify(value) : String(value);
 
@@ -57,6 +59,23 @@ export function readFlag(operation: string, options: object | undefined, name: s
     );
   }
   return value;
+}
+
+/** Reads the option `signal`, whether it is already aborted or not. */
+export function readSignal(
+  operation: string,
+  options: IAbortableOptions | undefined,
+): AbortSignal | undefined {
+  if (options === undefined) return undefined;
+  assertObject(`The ${operation} options`, options);
+  const { signal } = options;
+  // Not instanceof: test environments such as jsdom bring their own AbortSignal.
+  if (signal !== undefined && typeof signal?.throwIfAborted !== "function") {
+    throw new TypeError(
+      `The ${operation} option signal must be an AbortSignal, not ${describe(signal)}`,
+    );
+  }
+  return signal;
 }
 
 /**

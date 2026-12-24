@@ -49,6 +49,16 @@ test("a result has the type of its format", () => {
     readonly IDirectoryItem[]
   >();
   expectTypeOf(async () => {
+    const { signal } = new AbortController();
+    expectTypeOf(() =>
+      filesystem.file.read("a", { signal }),
+    ).returns.resolves.toEqualTypeOf<string>();
+    expectTypeOf(() =>
+      filesystem.file.read("a", { as: "bytes", signal }),
+    ).returns.resolves.toEqualTypeOf<Uint8Array>();
+    expectTypeOf(() => filesystem.file.stream("a", { signal })).returns.toEqualTypeOf<
+      AsyncIterable<string>
+    >();
     // @ts-expect-error only a stream gives lines
     await filesystem.file.read("a", { as: "lines" });
     const info = await filesystem.entry.getInfo("a");
@@ -73,6 +83,8 @@ test("the roles are narrow", () => {
     void texts.read("a", { as: "bytes" });
     // @ts-expect-error a reader of bytes alone has no default
     void raw.read("a");
+    // @ts-expect-error nor with other options
+    void raw.read("a", { signal: new AbortController().signal });
   }).toBeFunction();
 });
 

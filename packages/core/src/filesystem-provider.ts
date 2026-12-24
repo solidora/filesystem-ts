@@ -1,3 +1,4 @@
+import { untilAborted } from "./abort.ts";
 import type { IFilesystemBackend } from "./backend.ts";
 import { decode, streamAs, toBytes } from "./content.ts";
 import { toOperationError } from "./errors.ts";
@@ -5,15 +6,26 @@ import type {
   FileFormat,
   FileStreamFormat,
   FilesystemOperation,
+  IAbortableOptions,
+  IDirectoryItem,
   IDirectoryOperations,
   IEntryOperations,
   IFileOperations,
   IFilesystemProvider,
 } from "./types.ts";
-import { assertPath, readChoice, readFlag } from "./validation.ts";
+import { assertPath, readChoice, readFlag, readSignal } from "./validation.ts";
 
 /** Called before every operation: throws to make it fail. */
 export type OperationGuard = (operation: FilesystemOperation, path: string) => void;
+
+/** A loop over what `open` gives, which starts with the loop, and stops once `signal` is aborted. */
+const loopOver = <T>(
+  open: () => AsyncIterable<T>,
+  signal: AbortSignal | undefined,
+): AsyncIterable<T> => ({
+  [Symbol.asyncIterator]: () =>
+    (signal === undefined ? open() : untilAborted(open(), signal))[Symbol.asyncIterator](),
+});
 
 const byName = ({ name: a }: { name: string }, { name: b }: { name: string }): number =>
   a < b ? -1 : 1;
@@ -51,25 +63,24 @@ export function createProvider(
   }
 
   const file = {
-    read: async (path: string, options?: object): Promise<string | Uint8Array> => {
+    read: async (path: string, options?: IAbortableOptions): Promise<string | Uint8Array> => {
       assertPath("The file.read path", path);
       const format = readChoice<FileFormat>("file.read", options, "as", ["text", "bytes"]);
-      const bytes = await run("file.read", () => backend.read(path), path);
+      const signal = readSignal("file.read", options);
+      signal?.throwIfAborted();
+      const bytes = await run("file.read", () => backend.read(path, signal), path);
       return format === "text" ? decode(bytes) : bytes;
     },
-    stream: (path: string, options?: object): AsyncIterable<string | Uint8Array> => {
+    stream: (path: string, options?: IAbortableOptions): AsyncIterable<string | Uint8Array> => {
       assertPath("The file.stream path", path);
       const format = readChoice<FileStreamFormat>("file.stream", options, "as", [
         "text",
         "bytes",
         "lines",
       ]);
-      return {
-        [Symbol.asyncIterator]: () =>
-          streamAs[format](iterate("file.stream", path, (from) => backend.streamBytes(from)))[
-            Symbol.asyncIterator
-          ](),
-      };
+      const open = (): AsyncIterable<string | Uint8Array> =>
+        streamAs[format](iterate("file.stream", path, (from) => backend.streamBytes(from)));
+      return loopOver(open, readSignal("file.stream", options));
     },
     write: async (path, content, options) => {
       assertPath("The file.write path", path);
@@ -78,7 +89,9 @@ export function createProvider(
         "replace",
         "throw",
       ]);
-      const bytes = toBytes(content);
+      const signal = readSignal("file.write", options);
+      const bytes = toBytes(content, signal);
+      signal?.throwIfAborted();
       await run("file.write", () => backend.write(path, bytes, whenExists), path);
     },
   } satisfies Record<"read" | "stream", unknown> & Pick<IFileOperations, "write">;
@@ -99,12 +112,11 @@ export function createProvider(
       const items = await run("directory.list", () => backend.list(path), path);
       return items.sort(byName);
     },
-    stream: (path) => {
+    stream: (path, options) => {
       assertPath("The directory.stream path", path);
-      return {
-        [Symbol.asyncIterator]: () =>
-          iterate("directory.stream", path, (from) => backend.streamItems(from)),
-      };
+      const open = (): AsyncIterable<IDirectoryItem> =>
+        iterate("directory.stream", path, (from) => backend.streamItems(from));
+      return loopOver(open, readSignal("directory.stream", options));
     },
   };
 
@@ -117,14 +129,23 @@ export function createProvider(
       assertPath("The entry.move source", from);
       assertPath("The entry.move destination", to);
       const whenExists = readChoice("entry.move", options, "whenExists", ["throw", "replace"]);
-      await run("entry.move", () => backend.move(from, to, whenExists), from, to);
+      const signal = readSignal("entry.move", options);
+      signal?.throwIfAborted();
+      await run("entry.move", () => backend.move(from, to, whenExists, signal), from, to);
     },
     copy: async (from, to, options) => {
       assertPath("The entry.copy source", from);
       assertPath("The entry.copy destination", to);
       const withDescendants = readFlag("entry.copy", options, "withDescendants");
       const whenExists = readChoice("entry.copy", options, "whenExists", ["throw", "replace"]);
-      await run("entry.copy", () => backend.copy(from, to, withDescendants, whenExists), from, to);
+      const signal = readSignal("entry.copy", options);
+      signal?.throwIfAborted();
+      await run(
+        "entry.copy",
+        () => backend.copy(from, to, withDescendants, whenExists, signal),
+        from,
+        to,
+      );
     },
     remove: async (path, options) => {
       assertPath("The entry.remove path", path);

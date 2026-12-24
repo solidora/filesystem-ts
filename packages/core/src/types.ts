@@ -1,6 +1,15 @@
 declare const readFormats: unique symbol;
 declare const streamFormats: unique symbol;
 
+/** Options of the operations that can be stopped before their end. */
+export interface IAbortableOptions {
+  /**
+   * Stops the operation once aborted: it then throws the signal's reason as is. A call the system
+   * has already started, such as the copy of one file, ends first.
+   */
+  readonly signal?: AbortSignal;
+}
+
 /** Each format `read` returns a file as. */
 export interface FileFormats {
   /** Text decoded as UTF-8. As in Node, invalid bytes become U+FFFD. */
@@ -13,7 +22,7 @@ export interface FileFormats {
 export type FileFormat = keyof FileFormats;
 
 /** Options of `read`. */
-export interface IFileReadOptions<TFormat extends FileFormat> {
+export interface IFileReadOptions<TFormat extends FileFormat> extends IAbortableOptions {
   /** The format to return the file as. */
   readonly as: TFormat;
 }
@@ -34,7 +43,7 @@ export interface IFileReader<TFormat extends FileFormat = FileFormat> {
     ...options: [F] extends [never]
       ? [options: IFileReadOptions<TFormat>]
       : [F] extends ["text"]
-        ? [options?: IFileReadOptions<F>]
+        ? [options?: Partial<IFileReadOptions<F>>]
         : [options: IFileReadOptions<F>]
   ) => Promise<FileFormats[F]>;
 }
@@ -53,7 +62,7 @@ export interface FileStreamFormats {
 export type FileStreamFormat = keyof FileStreamFormats;
 
 /** Options of a file's `stream`. */
-export interface IFileStreamOptions<TFormat extends FileStreamFormat> {
+export interface IFileStreamOptions<TFormat extends FileStreamFormat> extends IAbortableOptions {
   /** The format of the pieces. */
   readonly as: TFormat;
 }
@@ -75,7 +84,7 @@ export interface IFileStreamer<TFormat extends FileStreamFormat = FileStreamForm
     ...options: [F] extends [never]
       ? [options: IFileStreamOptions<TFormat>]
       : [F] extends ["text"]
-        ? [options?: IFileStreamOptions<F>]
+        ? [options?: Partial<IFileStreamOptions<F>>]
         : [options: IFileStreamOptions<F>]
   ) => AsyncIterable<FileStreamFormats[F]>;
 }
@@ -83,8 +92,8 @@ export interface IFileStreamer<TFormat extends FileStreamFormat = FileStreamForm
 /** What `write` takes: a whole content, or its pieces, such as what `stream` returns. */
 export type FileContent = string | Uint8Array | AsyncIterable<string | Uint8Array>;
 
-/** Options of `write`. */
-export interface IFileWriteOptions {
+/** Options of `write`. What is written when its signal is aborted stays. */
+export interface IFileWriteOptions extends IAbortableOptions {
   /**
    * What to do when the file exists: `"append"` to its end (default), `"replace"` its content, or
    * `"throw"` a `FilesystemError` whose reason is `"alreadyExists"`.
@@ -157,7 +166,7 @@ export interface IDirectoryStreamer {
    * `for await (const item of directory.stream(path))`. In no promised order, as sorting needs
    * them all. The loop throws a `FilesystemError` if the directory can't be listed.
    */
-  readonly stream: (path: string) => AsyncIterable<IDirectoryItem>;
+  readonly stream: (path: string, options?: IAbortableOptions) => AsyncIterable<IDirectoryItem>;
 }
 
 /** Every operation that only makes sense on a directory. */
@@ -224,8 +233,8 @@ export interface IEntryInspector {
   readonly getInfo: (path: string) => Promise<EntryInfo>;
 }
 
-/** Options of `move`. */
-export interface IEntryMoveOptions {
+/** Options of `move`. The original stays when its signal is aborted. */
+export interface IEntryMoveOptions extends IAbortableOptions {
   /**
    * What to do when something exists at the destination: `"throw"` a `FilesystemError` whose reason
    * is `"alreadyExists"` (default), looked up just before the move, or `"replace"` a file by a
@@ -245,9 +254,12 @@ export interface IEntryMover {
   readonly move: (from: string, to: string, options?: IEntryMoveOptions) => Promise<void>;
 }
 
-/** Options of `copy`. */
-export interface IEntryCopyOptions {
-  /** Copies a directory with everything inside it, at any depth: required for one. Default `false`. */
+/** Options of `copy`. The files already copied when its signal is aborted stay. */
+export interface IEntryCopyOptions extends IAbortableOptions {
+  /**
+   * Copies a directory with everything inside it, at any depth: required for a directory. Default
+   * `false`.
+   */
   readonly withDescendants?: boolean;
   /**
    * What to do when something exists at the destination: `"throw"` a `FilesystemError` whose reason
@@ -260,8 +272,8 @@ export interface IEntryCopyOptions {
 /** Copies entries. */
 export interface IEntryCopier {
   /**
-   * Copies a file, or a directory with `withDescendants`: content and permissions, with the system's own
-   * copy, or piece by piece where the system doesn't support it.
+   * Copies a file, or a directory with `withDescendants`: content and permissions, with the
+   * system's own copy, or piece by piece where the system doesn't support it.
    * @throws {FilesystemError} If it can't be copied.
    */
   readonly copy: (from: string, to: string, options?: IEntryCopyOptions) => Promise<void>;
@@ -270,8 +282,8 @@ export interface IEntryCopier {
 /** Options of `remove`. */
 export interface IEntryRemoveOptions {
   /**
-   * Removes a directory with everything inside it, at any depth: required for one that is not empty.
-   * Default `false`.
+   * Removes a directory with everything inside it, at any depth: required for one that is not
+   * empty. Default `false`.
    */
   readonly withDescendants?: boolean;
   /**
@@ -284,8 +296,8 @@ export interface IEntryRemoveOptions {
 /** Removes entries. */
 export interface IEntryRemover {
   /**
-   * Removes a file or an empty directory; a whole directory with `withDescendants`. A symbolic link is
-   * removed itself, not what it leads to.
+   * Removes a file or an empty directory; a whole directory with `withDescendants`. A symbolic
+   * link is removed itself, not what it leads to.
    * @throws {FilesystemError} If it can't be removed.
    */
   readonly remove: (path: string, options?: IEntryRemoveOptions) => Promise<void>;

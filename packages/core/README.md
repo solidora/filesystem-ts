@@ -101,6 +101,16 @@ Text is UTF-8. As in Node, bytes that are not valid UTF-8 are read as U+FFFD: re
 
 Both use the system's own calls, which are fast and don't go through your program. Where the system has none, such as moving to another disk, the content is copied piece by piece, and `move` removes the original once the copy is complete. `whenExists: "replace"` lets `move` replace a file by a file, or an empty directory by a directory; `copy` then replaces files and adds to directories.
 
+### Stopping an operation
+
+`file.read`, `file.stream`, `file.write`, `directory.stream`, `entry.copy` and `entry.move` take a `signal`:
+
+```ts
+await filesystem.file.read("access.log", { signal: AbortSignal.timeout(5_000) });
+```
+
+Once it is aborted, they throw its reason as is, not a `FilesystemError`. What was already written or copied stays, and so does the original of a move. A call the system has already started, such as the copy of one file, ends first.
+
 ## Errors
 
 Every failed operation throws a `FilesystemError`, the same in every mode:
