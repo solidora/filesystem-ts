@@ -63,18 +63,18 @@ expect(await filesystem.file.read("archive.txt")).toBe("first\nsecond\n");
 
 A provider has three groups of operations. `entry` holds those that work the same on a file and on a directory.
 
-| Operation                   | What it does                                                                                               |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `file.read(path, { as })`   | The whole file, as `"text"` (default) or `"bytes"`                                                         |
-| `file.stream(path, { as })` | The file piece by piece, as `"text"` (default), `"bytes"` or `"lines"`                                     |
-| `file.write(path, content)` | Writes text, bytes, or a stream of them. `whenExists`: `"append"`, `"replace"`, `"throw"`                  |
-| `directory.create(path)`    | Creates a directory; with `{ recursive: true }`, its parents too                                           |
-| `directory.list(path)`      | The `{ name, kind }` of each entry, sorted by name                                                         |
-| `directory.stream(path)`    | The same one at a time, in no promised order                                                               |
-| `entry.getInfo(path)`       | `kind`, `modifiedTimestamp`, `permissions`, and the `size` of a file                                       |
-| `entry.move(from, to)`      | Moves or renames. `whenExists`: `"throw"`, `"replace"`                                                     |
-| `entry.copy(from, to)`      | Copies content and permissions; a directory needs `{ recursive: true }`. `whenExists` as `move`            |
-| `entry.remove(path)`        | Removes a file or an empty directory; any with `{ recursive: true }`. `whenMissing`: `"throw"`, `"ignore"` |
+| Operation                   | What it does                                                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `file.read(path, { as })`   | The whole file, as `"text"` (default) or `"bytes"`                                                                    |
+| `file.stream(path, { as })` | The file piece by piece, as `"text"` (default), `"bytes"` or `"lines"`                                                |
+| `file.write(path, content)` | Writes text, bytes, or a stream of them. `whenExists`: `"append"`, `"replace"`, `"throw"`                             |
+| `directory.create(path)`    | Creates a directory; with `{ withAncestors: true }`, the missing ones above it too. `whenExists`: `"throw"`, `"keep"` |
+| `directory.list(path)`      | The `{ name, kind }` of each entry, sorted by name                                                                    |
+| `directory.stream(path)`    | The same one at a time, in no promised order                                                                          |
+| `entry.getInfo(path)`       | `kind`, `modifiedTimestamp`, `permissions`, and the `size` of a file                                                  |
+| `entry.move(from, to)`      | Moves or renames. `whenExists`: `"throw"`, `"replace"`                                                                |
+| `entry.copy(from, to)`      | Copies content and permissions; a directory needs `{ withDescendants: true }`. `whenExists` as `move`                 |
+| `entry.remove(path)`        | Removes a file or an empty directory; any with `{ withDescendants: true }`. `whenMissing`: `"throw"`, `"ignore"`      |
 
 For each option, the first value is the default. Paths are absolute, or relative to the current directory.
 
@@ -149,7 +149,7 @@ createFilesystemProvider()
 
 A file or directory can have its own `whenExists`. If writing fails halfway, what was written stays.
 
-`withInitialEntriesFor({ path: "data", whenMissing }, …)` says what to do when the starting directory itself doesn't exist: `"createWithParents"` (default), `"create"` it alone, or `"throw"`.
+`withInitialEntriesFor({ path: "data", whenMissing }, …)` says what to do when the starting directory itself doesn't exist: `"createWithAncestors"` (default), `"create"` it alone, or `"throw"`.
 
 It needs `node:fs`, so Node, Deno or Bun. In browsers the package loads, and `create()` throws a `TypeError`.
 

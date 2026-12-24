@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
 import { codeOf, EntryError, toOperationError } from "./errors.ts";
-import { assertMayCreate, parentsOf, type InitialStep } from "./initial-entries.ts";
+import { assertMayCreate, ancestorsOf, type InitialStep } from "./initial-entries.ts";
 import type { INodeModules } from "./node-modules.ts";
 
 /**
@@ -70,7 +70,7 @@ export class InitialEntriesWriter {
     const planned = new Set<string>();
     for (const step of steps) {
       this.#attempt(step, () => this.#check(step, planned));
-      for (const path of [step.path, ...parentsOf(step.path, this.#node.path)]) planned.add(path);
+      for (const path of [step.path, ...ancestorsOf(step.path, this.#node.path)]) planned.add(path);
     }
     for (const step of steps) this.#attempt(step, () => this.#apply(step));
   }

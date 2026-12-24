@@ -23,6 +23,21 @@ const kindOf = (entry: Pick<Dirent, "isFile" | "isDirectory">): EntryKind => {
   return entry.isDirectory() ? "directory" : "other";
 };
 
+/** Makes the directory `path`. It is never made with `recursive`, which accepts an existing one. */
+async function makeDirectory(
+  { fs, path: { dirname } }: INodeModules,
+  path: string,
+  withAncestors: boolean,
+): Promise<void> {
+  try {
+    await fs.promises.mkdir(path);
+  } catch (error) {
+    if (!withAncestors || !isMissing(error)) throw error;
+    await fs.promises.mkdir(dirname(path), { recursive: true });
+    await fs.promises.mkdir(path);
+  }
+}
+
 /** The system's filesystem, through `node:fs`. */
 export class NativeFilesystem implements IFilesystemBackend {
   readonly #node: INodeModules;
@@ -56,13 +71,19 @@ export class NativeFilesystem implements IFilesystemBackend {
     }
   }
 
-  async createDirectory(path: string, recursive: boolean): Promise<void> {
-    // Not left to mkdir alone: when recursive, Bun 1.1 accepts an existing file.
-    const existing = await this.#fs.stat(path).catch(undefinedIfMissing);
-    if (existing !== undefined && !(recursive && existing.isDirectory())) {
-      throw new EntryError("alreadyExists");
+  async createDirectory(
+    path: string,
+    withAncestors: boolean,
+    whenExists: "throw" | "keep",
+  ): Promise<void> {
+    try {
+      await makeDirectory(this.#node, path, withAncestors);
+    } catch (error) {
+      // Looked up only now, so that a directory created meanwhile counts as existing.
+      const existing = await this.#fs.stat(path).catch(undefinedIfMissing);
+      if (existing === undefined) throw error;
+      if (whenExists === "throw" || !existing.isDirectory()) throw new EntryError("alreadyExists");
     }
-    await this.#fs.mkdir(path, { recursive });
   }
 
   async list(path: string): Promise<IDirectoryItem[]> {
@@ -101,30 +122,36 @@ export class NativeFilesystem implements IFilesystemBackend {
   async copy(
     from: string,
     to: string,
-    recursive: boolean,
+    withDescendants: boolean,
     whenExists: "throw" | "replace",
   ): Promise<void> {
     const stats = await this.#fs.stat(from);
     if (stats.isDirectory()) {
-      if (!recursive) throw new EntryError("notAFile", "a directory needs { recursive: true }");
+      if (!withDescendants) {
+        throw new EntryError("notAFile", "a directory needs { withDescendants: true }");
+      }
       await assertOutside(this.#node, from, to);
     }
     const options = { replace: whenExists === "replace", keepDates: false };
     await copyEntry(this.#node, from, to, stats, options);
   }
 
-  async remove(path: string, recursive: boolean, whenMissing: "throw" | "ignore"): Promise<void> {
+  async remove(
+    path: string,
+    withDescendants: boolean,
+    whenMissing: "throw" | "ignore",
+  ): Promise<void> {
     try {
       const stats = await this.#fs.lstat(path);
-      if (stats.isDirectory()) await this.#removeDirectory(path, recursive);
+      if (stats.isDirectory()) await this.#removeDirectory(path, withDescendants);
       else await this.#fs.unlink(path);
     } catch (error) {
       if (whenMissing === "throw" || !isMissing(error)) throw error;
     }
   }
 
-  async #removeDirectory(path: string, recursive: boolean): Promise<void> {
-    await (recursive ? this.#fs.rm(path, { recursive }) : this.#fs.rmdir(path));
+  async #removeDirectory(path: string, withDescendants: boolean): Promise<void> {
+    await (withDescendants ? this.#fs.rm(path, { recursive: true }) : this.#fs.rmdir(path));
   }
 
   async #toItem(directory: string, item: Dirent): Promise<IDirectoryItem> {

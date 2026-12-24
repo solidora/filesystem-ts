@@ -10,7 +10,7 @@ import type {
   IFileOperations,
   IFilesystemProvider,
 } from "./types.ts";
-import { assertPath, readChoice, readRecursive } from "./validation.ts";
+import { assertPath, readChoice, readFlag } from "./validation.ts";
 
 /** Called before every operation: throws to make it fail. */
 export type OperationGuard = (operation: FilesystemOperation, path: string) => void;
@@ -86,8 +86,13 @@ export function createProvider(
   const directory: IDirectoryOperations = {
     create: async (path, options) => {
       assertPath("The directory.create path", path);
-      const recursive = readRecursive("directory.create", options);
-      await run("directory.create", () => backend.createDirectory(path, recursive), path);
+      const withAncestors = readFlag("directory.create", options, "withAncestors");
+      const whenExists = readChoice("directory.create", options, "whenExists", ["throw", "keep"]);
+      await run(
+        "directory.create",
+        () => backend.createDirectory(path, withAncestors, whenExists),
+        path,
+      );
     },
     list: async (path) => {
       assertPath("The directory.list path", path);
@@ -117,15 +122,15 @@ export function createProvider(
     copy: async (from, to, options) => {
       assertPath("The entry.copy source", from);
       assertPath("The entry.copy destination", to);
-      const recursive = readRecursive("entry.copy", options);
+      const withDescendants = readFlag("entry.copy", options, "withDescendants");
       const whenExists = readChoice("entry.copy", options, "whenExists", ["throw", "replace"]);
-      await run("entry.copy", () => backend.copy(from, to, recursive, whenExists), from, to);
+      await run("entry.copy", () => backend.copy(from, to, withDescendants, whenExists), from, to);
     },
     remove: async (path, options) => {
       assertPath("The entry.remove path", path);
-      const recursive = readRecursive("entry.remove", options);
+      const withDescendants = readFlag("entry.remove", options, "withDescendants");
       const whenMissing = readChoice("entry.remove", options, "whenMissing", ["throw", "ignore"]);
-      await run("entry.remove", () => backend.remove(path, recursive, whenMissing), path);
+      await run("entry.remove", () => backend.remove(path, withDescendants, whenMissing), path);
     },
   };
 

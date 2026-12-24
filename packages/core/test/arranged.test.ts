@@ -80,13 +80,21 @@ describe("arranged provider", () => {
 
   test("keeps its root", async () => {
     const { entry, file, directory } = create((arrange) => arrange.withCurrentDirectory("/a"));
-    await expectFailure(() => entry.remove("/", { recursive: true }), "other", "entry.remove");
+    await expectFailure(
+      () => entry.remove("/", { withDescendants: true }),
+      "other",
+      "entry.remove",
+    );
     await expectFailure(() => entry.move("/", "/b"), "other", "entry.move");
     await expectFailure(() => file.write("/", "x"), "notAFile", "file.write");
     await expectFailure(() => directory.create("/"), "alreadyExists", "directory.create");
-    await directory.create("/", { recursive: true });
-    await expectFailure(() => entry.copy("/", "/b", { recursive: true }), "other", "entry.copy");
-    await entry.copy("/a", "/b", { recursive: true });
+    await directory.create("/", { whenExists: "keep" });
+    await expectFailure(
+      () => entry.copy("/", "/b", { withDescendants: true }),
+      "other",
+      "entry.copy",
+    );
+    await entry.copy("/a", "/b", { withDescendants: true });
     expect(await directory.list("/")).toHaveLength(2);
   });
 
@@ -139,7 +147,7 @@ describe("dates and permissions", () => {
     expect(await dateOf(provider, "/a/c/then")).toBe(-5);
     expect(await dateOf(provider, "/a/b")).toBe(5);
     expect(await dateOf(provider, "/a/c")).toBe(5);
-    await provider.entry.copy("/a/c", "/d", { recursive: true });
+    await provider.entry.copy("/a/c", "/d", { withDescendants: true });
     expect(await dateOf(provider, "/d")).toBe(6);
     expect(await dateOf(provider, "/d/then")).toBe(6);
     await provider.entry.copy("/a/b/now", "/d/then", { whenExists: "replace" });
@@ -180,7 +188,7 @@ describe("dates and permissions", () => {
 
     await provider.entry.copy("/a", "/b", { whenExists: "replace" });
     expect(await permissionsOf("/b")).toEqual(secret);
-    await provider.entry.copy("/c", "/d", { recursive: true });
+    await provider.entry.copy("/c", "/d", { withDescendants: true });
     expect(await permissionsOf("/d")).toEqual({ owner: none, group: none, others: none });
   });
 });

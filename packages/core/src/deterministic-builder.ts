@@ -57,7 +57,7 @@ export interface IArrangedFilesystemOptions {
   /**
    * Declares what `directory` holds at first, e.g. `withInitialEntriesFor("/home/ana",
    * (entries) => entries.withFile({ path: "hello.txt", content: "hello" }))`. A string is short for
-   * `{ path }`. Calls add up. Without any, only the current directory and its parents exist.
+   * `{ path }`. Calls add up. Without any, only the current directory and its ancestors exist.
    * @throws {TypeError} If `directory` is invalid, or `configure` is not a function returning the
    * entries it was given.
    */
@@ -75,7 +75,7 @@ export interface IArrangedFilesystemOptions {
   withFailure(failure: FilesystemFailure): IArrangedFilesystemOptions;
   /**
    * Where relative paths start: an absolute path, `"/"` by default, never the process's own
-   * directory. It exists at first, with its parents. The last call wins.
+   * directory. It exists at first, with its ancestors. The last call wins.
    * @throws {TypeError} If `path` doesn't start with "/".
    */
   withCurrentDirectory(path: string): IArrangedFilesystemOptions;
