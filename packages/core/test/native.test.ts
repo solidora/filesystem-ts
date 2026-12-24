@@ -244,6 +244,91 @@ describe("entry.copy", () => {
   });
 });
 
+describe("signal", () => {
+  const reason = new Error("the user left");
+
+  /** A signal, and a stand-in for `promises[name]` aborting it once called `times` times. */
+  function abortAfter<K extends "copyFile" | "readFile">(
+    name: K,
+    times: number,
+  ): [AbortSignal, Pick<typeof fs.promises, K>] {
+    const controller = new AbortController();
+    const original = fs.promises[name] as (...args: unknown[]) => Promise<unknown>;
+    let calls = 0;
+    const replaced = (...args: unknown[]): Promise<unknown> => {
+      calls += 1;
+      const result = original(...args);
+      if (calls === times) controller.abort(reason);
+      return result;
+    };
+    return [controller.signal, { [name]: replaced } as unknown as Pick<typeof fs.promises, K>];
+  }
+
+  beforeEach(() => {
+    fs.mkdirSync(at("source"));
+    for (const name of ["a", "b", "c"]) fs.writeFileSync(at(`source/${name}`), name);
+  });
+
+  test("stops a read that has started", async () => {
+    const [signal, readFile] = abortAfter("readFile", 1);
+    const { file } = providerWith(readFile);
+    expect(await errorOf(() => file.read(at("source/a"), { signal }))).toBe(reason);
+  });
+
+  test("stops a copy between two files, keeping those copied", async () => {
+    const [signal, copyFile] = abortAfter("copyFile", 2);
+    const { entry } = providerWith(copyFile);
+    const copy = (): Promise<void> =>
+      entry.copy(at("source"), at("copy"), { withDescendants: true, signal });
+    expect(await errorOf(copy)).toBe(reason);
+    expect(fs.readdirSync(at("copy"))).toHaveLength(2);
+  });
+
+  test("keeps the original of a move to another disk", async () => {
+    const [signal, copyFile] = abortAfter("copyFile", 1);
+    const { entry } = providerWith({ ...copyFile, rename: failWith("EXDEV") });
+    expect(await errorOf(() => entry.move(at("source"), at("moved"), { signal }))).toBe(reason);
+    expect(fs.readdirSync(at("source"))).toEqual(["a", "b", "c"]);
+  });
+
+  test("stops a copy piece by piece, leaving no half of a file", async () => {
+    const controller = new AbortController();
+    const copyFile = (): Promise<never> => {
+      controller.abort(reason);
+      return Promise.reject(systemError("ENOSYS"));
+    };
+    const { entry } = providerWith({ copyFile });
+    const { signal } = controller;
+    expect(await errorOf(() => entry.copy(at("source/a"), at("a"), { signal }))).toBe(reason);
+    expect(fs.existsSync(at("a"))).toBe(false);
+  });
+
+  test("closes the file of a stopped loop", async () => {
+    let open = 0;
+    const { file } = providerWith({
+      open: async (...args: Parameters<typeof fs.promises.open>) => {
+        const handle = await fs.promises.open(...args);
+        const close = handle.close.bind(handle);
+        open += 1;
+        handle.close = () => {
+          open -= 1;
+          return close();
+        };
+        return handle;
+      },
+    });
+    const controller = new AbortController();
+    const read = async (): Promise<void> => {
+      for await (const _text of file.stream(at("source/a"), { signal: controller.signal })) {
+        expect(open).toBe(1);
+        controller.abort(reason);
+      }
+    };
+    expect(await errorOf(read)).toBe(reason);
+    expect(open).toBe(0);
+  });
+});
+
 describe("entry.move to another disk", () => {
   const { entry } = providerWith({ rename: failWith("EXDEV") });
 

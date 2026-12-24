@@ -445,6 +445,94 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     });
   });
 
+  describe("signal", () => {
+    const reason = new Error("the user left");
+    const large = "0123456789".repeat(20_000);
+    let controller: AbortController;
+    let signal: AbortSignal;
+
+    beforeEach(() => {
+      controller = new AbortController();
+      ({ signal } = controller);
+    });
+
+    test("changes nothing while it is not aborted", async () => {
+      const { file, directory, entry } = filesystem;
+      await file.write(at("large"), piecesOf(large, "end"), { signal });
+      expect(await file.read(at("large"), { signal })).toBe(`${large}end`);
+      expect((await collect(file.stream(at("large"), { signal }))).join("")).toBe(`${large}end`);
+      expect(await collect(directory.stream(at("pictures"), { signal }))).toHaveLength(2);
+      await entry.copy(at("pictures"), at("copy"), { withDescendants: true, signal });
+      await entry.move(at("copy"), at("moved"), { signal });
+      expect(await names("moved")).toEqual(["2024", "cat.bin"]);
+    });
+
+    test("stops an operation before it starts", async () => {
+      const { file, directory, entry } = filesystem;
+      controller.abort(reason);
+      const calls = [
+        () => file.read(at("hello.txt"), { signal }),
+        () => collect(file.stream(at("hello.txt"), { signal })),
+        () => file.write(at("hello.txt"), "x", { signal }),
+        () => file.write(at("new"), piecesOf("x"), { signal }),
+        () => collect(directory.stream(root, { signal })),
+        () => entry.copy(at("hello.txt"), at("new"), { signal }),
+        () => entry.move(at("hello.txt"), at("new"), { signal }),
+      ];
+      for (const call of calls) expect(await errorOf(call)).toBe(reason);
+      expect(await names("")).toEqual(["empty", "hello.txt", "pictures"]);
+      expect(await file.read(at("hello.txt"))).toBe("héllo");
+    });
+
+    test("stops a loop at its next step", async () => {
+      await filesystem.file.write(at("lines"), "one\ntwo\nthree\n");
+      const seen: string[] = [];
+      const read = async (): Promise<void> => {
+        for await (const line of filesystem.file.stream(at("lines"), { as: "lines", signal })) {
+          seen.push(line);
+          controller.abort(reason);
+        }
+      };
+      expect(await errorOf(read)).toBe(reason);
+      expect(seen).toEqual(["one"]);
+    });
+
+    test("lets a loop stop by itself", async () => {
+      for await (const text of filesystem.file.stream(at("hello.txt"), { signal })) {
+        expect(text).toBe("héllo");
+        break;
+      }
+      await expectFailure(
+        () => collect(filesystem.file.stream(at("missing"), { signal })),
+        "notFound",
+        "file.stream",
+      );
+    });
+
+    test("stops waiting for the content to write, keeping what is written", async () => {
+      let closed = 0;
+      const stuck = (...pieces: string[]): AsyncIterable<string> => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => {
+            const value = pieces.shift();
+            if (value !== undefined) return Promise.resolve({ value });
+            setTimeout(() => controller.abort(reason));
+            return new Promise(() => {});
+          },
+          return: () => {
+            closed += 1;
+            return Promise.reject(new Error("closing failed"));
+          },
+        }),
+      });
+      const write = (): Promise<void> =>
+        filesystem.file.write(at("new"), stuck("one", "two"), { signal });
+      expect(await errorOf(write)).toBe(reason);
+      expect(closed).toBe(1);
+      expect(await filesystem.file.read(at("new"))).toBe("onetwo");
+    });
+  });
+
   test("operations can be used on their own, and not replaced", async () => {
     const { read } = filesystem.file;
     expect(await read(at("hello.txt"))).toBe("héllo");
@@ -493,6 +581,15 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
         () => directory.create("a", { whenExists: invalid("replace") }),
         'directory.create option whenExists must be "throw" or "keep"',
       ],
+      ...[
+        () => file.read("a", { signal: invalid("stop") }),
+        () => file.stream("a", { signal: invalid({}) }),
+        () => file.write("a", "x", { signal: invalid(null) }),
+        () => directory.stream("a", { signal: invalid(1) }),
+        () => entry.move("a", "b", { signal: invalid(1) }),
+        () => entry.copy("a", "b", { signal: invalid(1) }),
+      ].map((call): [() => unknown, string] => [call, "option signal must be an AbortSignal"]),
+      [() => directory.stream("a", invalid(1)), "directory.stream options must be an object"],
       [() => directory.create("a", invalid(true)), "directory.create options must be an object"],
       [
         () => entry.move("a", "b", { whenExists: invalid("keep") }),

@@ -1,3 +1,4 @@
+import { untilAborted } from "./abort.ts";
 import { ForeignError } from "./errors.ts";
 import type { FileContent, FileStreamFormat } from "./types.ts";
 
@@ -26,9 +27,14 @@ async function* encodePieces(pieces: AsyncIterable<unknown>): AsyncGenerator<Uin
   }
 }
 
-/** What a backend writes for `content`: all its bytes, or its pieces. */
-export const toBytes = (content: FileContent): Uint8Array | AsyncIterable<Uint8Array> =>
-  isPieces(content) ? encodePieces(content) : encode(content);
+/** What a backend writes for `content`: all its bytes, or its pieces until `signal` is aborted. */
+export function toBytes(
+  content: FileContent,
+  signal: AbortSignal | undefined,
+): Uint8Array | AsyncIterable<Uint8Array> {
+  if (!isPieces(content)) return encode(content);
+  return encodePieces(signal === undefined ? content : untilAborted(content, signal));
+}
 
 async function* textPieces(pieces: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });

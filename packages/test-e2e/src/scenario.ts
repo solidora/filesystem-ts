@@ -106,6 +106,25 @@ export async function checkSteps(
   for await (const { name, kind } of directory.stream(root)) streamed.push(`${name}:${kind}`);
   check(streamed.toSorted().join() === "a:directory,moved:directory", "stream a directory");
 
+  const controller = new AbortController();
+  const { signal } = controller;
+  check((await file.read(`${root}/a/text`, { signal })) === "one\ntwé", "read with a signal");
+  const seen: string[] = [];
+  const stopped = async (): Promise<void> => {
+    for await (const line of file.stream(`${root}/a/text`, { as: "lines", signal })) {
+      seen.push(line);
+      controller.abort("stop");
+    }
+  };
+  for (const run of [stopped, () => file.read(`${root}/a/text`, { signal })]) {
+    const error = await run().then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    check(error === "stop", `abort: got ${String(error)}`);
+  }
+  check(seen.join() === "one", "abort a loop");
+
   const failures: [FilesystemErrorReason, () => Promise<unknown>][] = [
     ["notFound", () => file.read(`${root}/missing`)],
     ["notAFile", () => file.read(`${root}/a`)],
