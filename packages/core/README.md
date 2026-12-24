@@ -1,5 +1,6 @@
 # @solidora/filesystem
 
+[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz_small.svg)](https://stackblitz.com/github/solidora/filesystem-ts/tree/main/playground)
 [![npm](https://img.shields.io/npm/v/@solidora%2Ffilesystem.svg?cacheSeconds=43200)](https://npmx.dev/package/@solidora/filesystem)
 [![jsr](https://img.shields.io/jsr/v/@solidora/filesystem?cacheSeconds=43200)](https://jsr.io/@solidora/filesystem)
 [![license](https://img.shields.io/npm/l/@solidora/filesystem?cacheSeconds=43200)](https://github.com/solidora/filesystem-ts/blob/main/LICENSE)
