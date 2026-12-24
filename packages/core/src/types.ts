@@ -1,7 +1,7 @@
 declare const readFormats: unique symbol;
 declare const streamFormats: unique symbol;
 
-/** Options of the operations that can be stopped before their end. */
+/** What the options of every operation that can be stopped before its end have in common. */
 export interface IAbortableOptions {
   /**
    * Stops the operation once aborted: it then throws the signal's reason as is. A call the system
@@ -159,6 +159,9 @@ export interface IDirectoryLister {
   readonly list: (path: string) => Promise<readonly IDirectoryItem[]>;
 }
 
+/** Options of a directory's `stream`. */
+export interface IDirectoryStreamOptions extends IAbortableOptions {}
+
 /** Lists directories piece by piece. */
 export interface IDirectoryStreamer {
   /**
@@ -166,7 +169,10 @@ export interface IDirectoryStreamer {
    * `for await (const item of directory.stream(path))`. In no promised order, as sorting needs
    * them all. The loop throws a `FilesystemError` if the directory can't be listed.
    */
-  readonly stream: (path: string, options?: IAbortableOptions) => AsyncIterable<IDirectoryItem>;
+  readonly stream: (
+    path: string,
+    options?: IDirectoryStreamOptions,
+  ) => AsyncIterable<IDirectoryItem>;
 }
 
 /** Every operation that only makes sense on a directory. */
