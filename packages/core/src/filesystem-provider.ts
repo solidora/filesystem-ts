@@ -1,17 +1,17 @@
-import { untilAborted } from "./abort.ts";
-import type { IFilesystemBackend } from "./backend.ts";
+import type { IFilesystem } from "./filesystem.ts";
 import { decode, streamAs, toBytes } from "./content.ts";
 import { toOperationError } from "./errors.ts";
+import { createStream, createWritableFile } from "./open.ts";
 import type {
   FileFormat,
   FileStreamFormat,
   FilesystemOperation,
-  IDirectoryItem,
+  IDisposableStream,
   IDirectoryOperations,
   IEntryOperations,
   IFileOperations,
   IFileReadOptions,
-  IFileStreamOptions,
+  IFileStreamReadOptions,
   IFilesystemProvider,
 } from "./types.ts";
 import { assertPath, readChoice, readFlag, readSignal } from "./validation.ts";
@@ -19,21 +19,12 @@ import { assertPath, readChoice, readFlag, readSignal } from "./validation.ts";
 /** Called before every operation: throws to make it fail. */
 export type OperationGuard = (operation: FilesystemOperation, path: string) => void;
 
-/** A loop over what `open` gives, which starts with the loop, and stops once `signal` is aborted. */
-const loopOver = <T>(
-  open: () => AsyncIterable<T>,
-  signal: AbortSignal | undefined,
-): AsyncIterable<T> => ({
-  [Symbol.asyncIterator]: () =>
-    (signal === undefined ? open() : untilAborted(open(), signal))[Symbol.asyncIterator](),
-});
-
 const byName = ({ name: a }: { name: string }, { name: b }: { name: string }): number =>
   a < b ? -1 : 1;
 
-/** Offers `backend`'s operations as a provider: checks their arguments and names their errors. */
+/** Offers `filesystem`'s operations as a provider: checks their arguments and names their errors. */
 export function createProvider(
-  backend: IFilesystemBackend,
+  filesystem: IFilesystem,
   guard: OperationGuard = () => {},
 ): IFilesystemProvider {
   const run = async <T>(
@@ -72,22 +63,27 @@ export function createProvider(
       const format = readChoice<FileFormat>("file.read", options, "as", ["text", "bytes"]);
       const signal = readSignal("file.read", options);
       signal?.throwIfAborted();
-      const bytes = await run("file.read", () => backend.read(path, signal), path);
+      const bytes = await run("file.read", () => filesystem.read(path, signal), path);
       return format === "text" ? decode(bytes) : bytes;
     },
-    stream: (
+    streamRead: (
       path: string,
-      options?: Partial<IFileStreamOptions<FileStreamFormat>>,
-    ): AsyncIterable<string | Uint8Array> => {
-      assertPath("The file.stream path", path);
-      const format = readChoice<FileStreamFormat>("file.stream", options, "as", [
+      options?: Partial<IFileStreamReadOptions<FileStreamFormat>>,
+    ): IDisposableStream<string | Uint8Array> => {
+      assertPath("The file.streamRead path", path);
+      const format = readChoice<FileStreamFormat>("file.streamRead", options, "as", [
         "text",
         "bytes",
         "lines",
       ]);
-      const open = (): AsyncIterable<string | Uint8Array> =>
-        streamAs[format](iterate("file.stream", path, (from) => backend.streamBytes(from)));
-      return loopOver(open, readSignal("file.stream", options));
+      return createStream(
+        () =>
+          streamAs[format](
+            iterate("file.streamRead", path, (from) => filesystem.streamBytes(from)),
+          ),
+        readSignal("file.streamRead", options),
+        (error) => toOperationError(error, "file.streamRead", path),
+      );
     },
     write: async (path, content, options) => {
       assertPath("The file.write path", path);
@@ -99,9 +95,24 @@ export function createProvider(
       const signal = readSignal("file.write", options);
       const bytes = toBytes(content, signal);
       signal?.throwIfAborted();
-      await run("file.write", () => backend.write(path, bytes, whenExists), path);
+      await run("file.write", () => filesystem.write(path, bytes, whenExists), path);
     },
-  } satisfies Record<"read" | "stream", unknown> & Pick<IFileOperations, "write">;
+    streamWrite: (path, options) => {
+      assertPath("The file.streamWrite path", path);
+      const whenExists = readChoice("file.streamWrite", options, "whenExists", [
+        "append",
+        "replace",
+        "throw",
+      ]);
+      return createWritableFile({
+        open: () => filesystem.openFile(path, whenExists),
+        run: (action) => run("file.streamWrite", action, path),
+        signal: readSignal("file.streamWrite", options),
+        toError: (error) => toOperationError(error, "file.streamWrite", path),
+      });
+    },
+  } satisfies Record<"read" | "streamRead", unknown> &
+    Pick<IFileOperations, "write" | "streamWrite">;
 
   const directory: IDirectoryOperations = {
     create: async (path, options) => {
@@ -110,27 +121,29 @@ export function createProvider(
       const whenExists = readChoice("directory.create", options, "whenExists", ["throw", "keep"]);
       await run(
         "directory.create",
-        () => backend.createDirectory(path, withAncestors, whenExists),
+        () => filesystem.createDirectory(path, withAncestors, whenExists),
         path,
       );
     },
     list: async (path) => {
       assertPath("The directory.list path", path);
-      const items = await run("directory.list", () => backend.list(path), path);
+      const items = await run("directory.list", () => filesystem.list(path), path);
       return items.sort(byName);
     },
-    stream: (path, options) => {
-      assertPath("The directory.stream path", path);
-      const open = (): AsyncIterable<IDirectoryItem> =>
-        iterate("directory.stream", path, (from) => backend.streamItems(from));
-      return loopOver(open, readSignal("directory.stream", options));
+    streamList: (path, options) => {
+      assertPath("The directory.streamList path", path);
+      return createStream(
+        () => iterate("directory.streamList", path, (from) => filesystem.streamItems(from)),
+        readSignal("directory.streamList", options),
+        (error) => toOperationError(error, "directory.streamList", path),
+      );
     },
   };
 
   const entry: IEntryOperations = {
     getInfo: async (path) => {
       assertPath("The entry.getInfo path", path);
-      return run("entry.getInfo", () => backend.getInfo(path), path);
+      return run("entry.getInfo", () => filesystem.getInfo(path), path);
     },
     move: async (from, to, options) => {
       assertPath("The entry.move source", from);
@@ -138,7 +151,7 @@ export function createProvider(
       const whenExists = readChoice("entry.move", options, "whenExists", ["throw", "replace"]);
       const signal = readSignal("entry.move", options);
       signal?.throwIfAborted();
-      await run("entry.move", () => backend.move(from, to, whenExists, signal), from, to);
+      await run("entry.move", () => filesystem.move(from, to, whenExists, signal), from, to);
     },
     copy: async (from, to, options) => {
       assertPath("The entry.copy source", from);
@@ -149,7 +162,7 @@ export function createProvider(
       signal?.throwIfAborted();
       await run(
         "entry.copy",
-        () => backend.copy(from, to, withDescendants, whenExists, signal),
+        () => filesystem.copy(from, to, withDescendants, whenExists, signal),
         from,
         to,
       );
@@ -158,7 +171,7 @@ export function createProvider(
       assertPath("The entry.remove path", path);
       const withDescendants = readFlag("entry.remove", options, "withDescendants");
       const whenMissing = readChoice("entry.remove", options, "whenMissing", ["throw", "ignore"]);
-      await run("entry.remove", () => backend.remove(path, withDescendants, whenMissing), path);
+      await run("entry.remove", () => filesystem.remove(path, withDescendants, whenMissing), path);
     },
   };
 

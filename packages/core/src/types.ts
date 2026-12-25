@@ -10,6 +10,24 @@ export interface IAbortableOptions {
   readonly signal?: AbortSignal;
 }
 
+/** Something that may keep a file or directory open, until it is disposed of. */
+export interface IAsyncDisposable {
+  /**
+   * Closes what it keeps open, once what was asked before is done. Disposing of it again changes
+   * nothing, and using it afterwards throws a `FilesystemError`.
+   */
+  readonly dispose: () => Promise<void>;
+  /** The same as `dispose`, for `await using`. */
+  readonly [Symbol.asyncDispose]: () => Promise<void>;
+}
+
+/**
+ * Pieces to loop over, each loop starting from the beginning. A `for await` loop closes what it
+ * opened by itself, even when left early: only pieces taken by hand, with the stream's iterator,
+ * need `dispose` or `await using`.
+ */
+export interface IDisposableStream<T> extends AsyncIterable<T>, IAsyncDisposable {}
+
 /** Each format `read` returns a file as. */
 export interface FileFormats {
   /** Text decoded as UTF-8. As in Node, invalid bytes become U+FFFD. */
@@ -48,7 +66,7 @@ export interface IFileReader<TFormat extends FileFormat = FileFormat> {
   ) => Promise<FileFormats[F]>;
 }
 
-/** Each format `stream` reads a file as, and what one piece then is. */
+/** Each format `streamRead` reads a file as, and what one piece then is. */
 export interface FileStreamFormats {
   /** Pieces of text, decoded as `read` does. A character is never cut in two. */
   text: string;
@@ -58,38 +76,41 @@ export interface FileStreamFormats {
   lines: string;
 }
 
-/** The name of a format `stream` reads a file as. */
+/** The name of a format `streamRead` reads a file as. */
 export type FileStreamFormat = keyof FileStreamFormats;
 
-/** Options of a file's `stream`. */
-export interface IFileStreamOptions<TFormat extends FileStreamFormat> extends IAbortableOptions {
+/** Options of `streamRead`. */
+export interface IFileStreamReadOptions<
+  TFormat extends FileStreamFormat,
+> extends IAbortableOptions {
   /** The format of the pieces. */
   readonly as: TFormat;
 }
 
 /**
  * Reads files piece by piece as the formats `TFormat`, for files too large for memory: the narrow
- * role code depends on, e.g. `IFileStreamer<"lines">`.
+ * role code depends on, e.g. `IFileStreamReader<"lines">`.
  */
-export interface IFileStreamer<TFormat extends FileStreamFormat = FileStreamFormat> {
+export interface IFileStreamReader<TFormat extends FileStreamFormat = FileStreamFormat> {
   /** Type-only mark: never set at runtime. Keeps a streamer of other formats from passing for this one. */
   readonly [streamFormats]?: (format: TFormat) => void;
   /**
-   * Reads a file piece by piece: `for await (const text of file.stream(path))`. The file is opened
-   * when the loop starts and closed when it ends, even early; the loop throws a `FilesystemError`
-   * if the file can't be read. `stream(path)` is short for `stream(path, { as: "text" })`.
+   * Reads a file piece by piece: `for await (const text of file.streamRead(path))`. The file is
+   * opened when the loop starts and closed when it ends, even early; the loop throws a
+   * `FilesystemError` if the file can't be read. `streamRead(path)` is short for
+   * `streamRead(path, { as: "text" })`.
    */
-  readonly stream: <F extends TFormat = TFormat & "text">(
+  readonly streamRead: <F extends TFormat = TFormat & "text">(
     path: string,
     ...options: [F] extends [never]
-      ? [options: IFileStreamOptions<TFormat>]
+      ? [options: IFileStreamReadOptions<TFormat>]
       : [F] extends ["text"]
-        ? [options?: Partial<IFileStreamOptions<F>>]
-        : [options: IFileStreamOptions<F>]
-  ) => AsyncIterable<FileStreamFormats[F]>;
+        ? [options?: Partial<IFileStreamReadOptions<F>>]
+        : [options: IFileStreamReadOptions<F>]
+  ) => IDisposableStream<FileStreamFormats[F]>;
 }
 
-/** What `write` takes: a whole content, or its pieces, such as what `stream` returns. */
+/** What `write` takes: a whole content, or its pieces, such as what `streamRead` returns. */
 export type FileContent = string | Uint8Array | AsyncIterable<string | Uint8Array>;
 
 /** Options of `write`. What is written when its signal is aborted stays. */
@@ -116,8 +137,39 @@ export interface IFileWriter {
   ) => Promise<void>;
 }
 
+/** Options of `streamWrite`. What is written when its signal is aborted stays. */
+export interface IFileStreamWriteOptions extends IAbortableOptions {
+  /**
+   * What to do when the file exists, looked up once, when it is opened: `"append"` to its end
+   * (default), `"replace"` its content, or `"throw"` a `FilesystemError` whose reason is
+   * `"alreadyExists"`.
+   */
+  readonly whenExists?: "append" | "replace" | "throw";
+}
+
+/** A file kept open to be written to, as many times as needed. */
+export interface IOpenWritableFile extends IAsyncDisposable {
+  /**
+   * Writes after what is already written. Calls not awaited are written in the order they were
+   * made. If `content` stops with an error, that error is thrown as is, and the pieces already
+   * written stay.
+   * @throws {FilesystemError} If the file can't be opened or written, or is disposed of.
+   */
+  readonly write: (content: FileContent) => Promise<void>;
+}
+
+/** Writes files piece by piece. */
+export interface IFileStreamWriter {
+  /**
+   * Keeps a file open to write to it: `await using log = file.streamWrite(path)`. The file is
+   * opened, and created if needed, by the first `write`, or by `dispose` if nothing was written.
+   */
+  readonly streamWrite: (path: string, options?: IFileStreamWriteOptions) => IOpenWritableFile;
+}
+
 /** Every operation that only makes sense on a file. */
-export interface IFileOperations extends IFileReader, IFileStreamer, IFileWriter {}
+export interface IFileOperations
+  extends IFileReader, IFileStreamReader, IFileWriter, IFileStreamWriter {}
 
 /** What an entry is: `"other"` stands for a socket, a device, a broken link, … */
 export type EntryKind = "file" | "directory" | "other";
@@ -159,25 +211,26 @@ export interface IDirectoryLister {
   readonly list: (path: string) => Promise<readonly IDirectoryItem[]>;
 }
 
-/** Options of a directory's `stream`. */
-export interface IDirectoryStreamOptions extends IAbortableOptions {}
+/** Options of `streamList`. */
+export interface IDirectoryStreamListOptions extends IAbortableOptions {}
 
 /** Lists directories piece by piece. */
-export interface IDirectoryStreamer {
+export interface IDirectoryStreamLister {
   /**
    * The same items as `list`, one at a time, for directories too large for memory:
-   * `for await (const item of directory.stream(path))`. In no promised order, as sorting needs
-   * them all. The loop throws a `FilesystemError` if the directory can't be listed.
+   * `for await (const item of directory.streamList(path))`. In no promised order, as sorting needs
+   * them all. The directory is opened when the loop starts and closed when it ends, even early; the
+   * loop throws a `FilesystemError` if the directory can't be listed.
    */
-  readonly stream: (
+  readonly streamList: (
     path: string,
-    options?: IDirectoryStreamOptions,
-  ) => AsyncIterable<IDirectoryItem>;
+    options?: IDirectoryStreamListOptions,
+  ) => IDisposableStream<IDirectoryItem>;
 }
 
 /** Every operation that only makes sense on a directory. */
 export interface IDirectoryOperations
-  extends IDirectoryCreator, IDirectoryLister, IDirectoryStreamer {}
+  extends IDirectoryCreator, IDirectoryLister, IDirectoryStreamLister {}
 
 /** What one class of users may do with an entry. */
 export interface IAccessRights {

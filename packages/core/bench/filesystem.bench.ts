@@ -53,7 +53,7 @@ describe("arranged provider", () => {
       bench("read a large file", async () => file.read("/data/large.txt")),
       bench("stream the lines of a large file", async () => {
         let count = 0;
-        for await (const line of file.stream("/data/large.txt", { as: "lines" })) {
+        for await (const line of file.streamRead("/data/large.txt", { as: "lines" })) {
           count += line.length;
         }
         return count;

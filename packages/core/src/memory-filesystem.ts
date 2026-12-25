@@ -1,5 +1,6 @@
-import type { IFilesystemBackend } from "./backend.ts";
+import type { IFileHandle, IFilesystem } from "./filesystem.ts";
 import { PIECE_LENGTH } from "./content.ts";
+import { disposable } from "./disposable.ts";
 import { EntryError, type FilesystemErrorReason } from "./errors.ts";
 import { GrowableBytes } from "./growable-bytes.ts";
 import type { IPathRules } from "./initial-entries.ts";
@@ -131,8 +132,16 @@ function assertKept(existing: EntryNode, whenExists: "throw" | "keep"): void {
 const contains = (directory: string, path: string): boolean =>
   `${path}/`.startsWith(directory === "/" ? "/" : `${directory}/`);
 
+async function append(
+  file: IFileNode,
+  content: Uint8Array | AsyncIterable<Uint8Array>,
+): Promise<void> {
+  if (content instanceof Uint8Array) file.content.append(content);
+  else for await (const piece of content) file.content.append(piece);
+}
+
 /** An in-memory filesystem, failing for the same reasons as the system's. */
-export class MemoryFilesystem implements IFilesystemBackend {
+export class MemoryFilesystem implements IFilesystem {
   readonly #root: IDirectoryNode;
   readonly #resolve: IPathRules["resolve"];
   readonly #now: () => number;
@@ -162,9 +171,20 @@ export class MemoryFilesystem implements IFilesystemBackend {
     content: Uint8Array | AsyncIterable<Uint8Array>,
     whenExists: "append" | "replace" | "throw",
   ): Promise<void> {
+    await append(this.#open(path, whenExists), content);
+  }
+
+  async openFile(path: string, whenExists: "append" | "replace" | "throw"): Promise<IFileHandle> {
     const file = this.#open(path, whenExists);
-    if (content instanceof Uint8Array) file.content.append(content);
-    else for await (const piece of content) file.content.append(piece);
+    let dated = true; // Opening it already did, for the first write.
+    return {
+      write: async (content) => {
+        if (!dated) file.modifiedTimestamp = this.#now();
+        dated = false;
+        await append(file, content);
+      },
+      ...disposable(async () => {}),
+    };
   }
 
   async createDirectory(
@@ -292,7 +312,7 @@ export class MemoryFilesystem implements IFilesystemBackend {
     return { directory: asDirectory(this.#get(`/${names.join("/")}`)), name };
   }
 
-  /** The file at `path`, ready for `write` to add to its end. */
+  /** The file at `path`, ready to be added to at its end. */
   #open(path: string, whenExists: "append" | "replace" | "throw"): IFileNode {
     const existing = this.#find(path);
     if (existing === undefined) return this.#createFile(this.#place(path));

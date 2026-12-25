@@ -101,7 +101,7 @@ describe("native provider", () => {
       { name: "to-nothing", kind: "other" },
     ];
     expect(await native.directory.list(root)).toEqual(expected);
-    const streamed = await collect(native.directory.stream(root));
+    const streamed = await collect(native.directory.streamList(root));
     expect(streamed).toEqual(expect.arrayContaining(expected));
     expect(await native.entry.getInfo(at("to-file"))).toMatchObject({ kind: "file" });
 
@@ -157,8 +157,60 @@ describe("native provider", () => {
         return handle;
       },
     });
-    for await (const _ of file.stream(at("file"))) break;
+    for await (const _ of file.streamRead(at("file"))) break;
     expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("file.streamWrite", () => {
+  /** Counts the files opened and closed; closing them fails when `closing` does. */
+  const counting = (closing = () => Promise.resolve()) => {
+    const counts = { opened: 0, closed: 0 };
+    const provider = providerWith({
+      open: async (...args) => {
+        const handle = await fs.promises.open(...args);
+        const end = handle.close.bind(handle);
+        counts.opened += 1;
+        handle.close = async () => {
+          counts.closed += 1;
+          await end();
+          await closing();
+        };
+        return handle;
+      },
+    });
+    return { counts, file: provider.file };
+  };
+
+  test("opens the file once, at the first write", async () => {
+    const { counts, file } = counting();
+    const opened = file.streamWrite(at("file"));
+    expect(fs.existsSync(at("file"))).toBe(false);
+    for (const text of ["a", "b", "c"]) {
+      await opened.write(text);
+      expect(counts).toEqual({ opened: 1, closed: 0 });
+    }
+    expect(readText("file")).toBe("abc");
+    await opened.dispose();
+    await opened.dispose();
+    expect(counts).toEqual({ opened: 1, closed: 1 });
+  });
+
+  test("names the error of closing the file", async () => {
+    const { file } = counting(failWith("EDQUOT"));
+    const opened = file.streamWrite(at("file"));
+    await opened.write("a");
+    await expectFailure(() => opened.dispose(), "noSpace", "file.streamWrite");
+  });
+
+  test("disposing of a stream closes the file its iterator holds", async () => {
+    fs.writeFileSync(at("file"), "one\ntwo\n");
+    const { counts, file } = counting();
+    const lines = file.streamRead(at("file"), { as: "lines" });
+    await lines[Symbol.asyncIterator]().next();
+    expect(counts).toEqual({ opened: 1, closed: 0 });
+    await lines.dispose();
+    expect(counts).toEqual({ opened: 1, closed: 1 });
   });
 });
 
@@ -319,7 +371,7 @@ describe("signal", () => {
     });
     const controller = new AbortController();
     const read = async (): Promise<void> => {
-      for await (const _text of file.stream(at("source/a"), { signal: controller.signal })) {
+      for await (const _text of file.streamRead(at("source/a"), { signal: controller.signal })) {
         expect(open).toBe(1);
         controller.abort(reason);
       }

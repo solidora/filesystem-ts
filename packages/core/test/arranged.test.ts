@@ -102,7 +102,7 @@ describe("arranged provider", () => {
     const { file } = create();
     await file.write("/a", "one");
     const pieces: string[] = [];
-    for await (const piece of file.stream("/a")) {
+    for await (const piece of file.streamRead("/a")) {
       pieces.push(piece);
       if (pieces.length === 1) await file.write("/a", "two");
     }
@@ -155,6 +155,13 @@ describe("dates and permissions", () => {
     expect(await dateOf(provider, "/d")).toBe(6);
     await provider.entry.remove("/a/c/then");
     expect(await dateOf(provider, "/a/c")).toBe(8);
+    const opened = provider.file.streamWrite("/a/b/now");
+    await opened.write("1");
+    expect(await dateOf(provider, "/a/b/now")).toBe(9);
+    await opened.write(piecesOf("2", "3"));
+    expect(await dateOf(provider, "/a/b/now")).toBe(10);
+    await opened.dispose();
+    expect(await dateOf(provider, "/a/b/now")).toBe(10);
   });
 
   const none = { read: false, write: false, execute: false };
@@ -212,7 +219,7 @@ describe("failures", () => {
     const error = await expectFailure(() => file.read("/a"), "permissionDenied", "file.read");
     expect(error.message).toBe('file.read("/a") failed: permissionDenied (a declared failure)');
     expect(error.cause).toBeUndefined();
-    expect(await collect(file.stream("/a"))).toEqual(["a"]);
+    expect(await collect(file.streamRead("/a"))).toEqual(["a"]);
     await entry.remove("/a");
     await file.write("/a", "new");
     await expectFailure(() => file.read("/a"), "permissionDenied", "file.read");
@@ -236,23 +243,56 @@ describe("failures", () => {
     await expectFailure(() => file.read("/a"), "notFound", "file.read");
   });
 
+  test("can start after some calls that work", async () => {
+    const { file } = create((arrange) =>
+      arrange
+        .withFailure({ operation: "file.streamWrite", reason: "noSpace", after: 2, times: 1 })
+        .withFailure({ operation: "file.read", path: "/b", reason: "other", after: 1 }),
+    );
+    const report = file.streamWrite("/a");
+    await report.write("1");
+    await report.write("2");
+    await expectFailure(() => report.write("3"), "noSpace", "file.streamWrite");
+    await report.write("4");
+    await report.dispose();
+    expect(await file.read("/a")).toBe("124");
+    await expectFailure(() => file.read("/b"), "notFound", "file.read");
+    await expectFailure(() => file.read("/b"), "other", "file.read");
+    expect(await file.read("/a")).toBe("124");
+  });
+
+  test("of an open file come with each write, or with closing it unwritten", async () => {
+    const { file, directory } = create((arrange) =>
+      arrange.withFailure({ operation: "file.streamWrite", reason: "permissionDenied" }),
+    );
+    const report = file.streamWrite("/a");
+    await expectFailure(() => report.write("1"), "permissionDenied", "file.streamWrite");
+    await report.dispose();
+    await expectFailure(
+      () => file.streamWrite("/a").dispose(),
+      "permissionDenied",
+      "file.streamWrite",
+    );
+    expect(await directory.list("/")).toEqual([]);
+  });
+
   test("of move and copy go by the source; streams fail when their loop starts", async () => {
     const { file, directory, entry } = create((arrange) =>
       arrange
         .withInitialEntriesFor("/", (entries) => entries.withFile({ path: "a", content: "" }))
         .withFailure({ operation: "entry.move", from: "/a", reason: "other" })
         .withFailure({ operation: "entry.copy", reason: "noSpace", times: 1 })
-        .withFailure({ operation: "file.stream", path: "/a", reason: "other" })
-        .withFailure({ operation: "directory.stream", reason: "other" }),
+        .withFailure({ operation: "file.streamRead", path: "/a", reason: "other" })
+        .withFailure({ operation: "directory.streamList", reason: "other" }),
     );
     await expectFailure(() => entry.move("/a", "/b"), "other", "entry.move");
     await expectFailure(() => entry.copy("/a", "/b"), "noSpace", "entry.copy");
     await entry.copy("/a", "/b");
     await entry.move("/b", "/c");
-    const stream = file.stream("/a");
-    await expectFailure(() => collect(stream), "other", "file.stream");
-    const items = directory.stream("/");
-    await expectFailure(() => collect(items), "other", "directory.stream");
+    const stream = file.streamRead("/a");
+    await expectFailure(() => collect(stream), "other", "file.streamRead");
+    const items = directory.streamList("/");
+    await expectFailure(() => collect(items), "other", "directory.streamList");
   });
 });
 
@@ -291,6 +331,14 @@ test("invalid options throw a TypeError", async () => {
       "times must be a positive integer, not 0",
     ],
     [failure({ operation: "file.read", reason: "other", times: 1.5 }), "a positive integer"],
+    [
+      failure({ operation: "file.read", reason: "other", after: -1 }),
+      "after must be 0 or a positive integer",
+    ],
+    [
+      failure({ operation: "file.read", reason: "other", after: 0.5 }),
+      "after must be 0 or a positive integer",
+    ],
     [failure({ operation: "file.read", reason: "other", path: "" }), "failure's path must be a"],
     [
       failure({ operation: "file.read", reason: "other", from: "/a" }),
