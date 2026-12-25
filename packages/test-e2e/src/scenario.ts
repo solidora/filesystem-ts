@@ -73,17 +73,29 @@ export async function checkSteps(
   const bytes = await file.read(`${root}/a/text`, { as: "bytes" });
   check(bytes.length === 8 && bytes[0] === 0x6f, "read bytes");
   const lines: string[] = [];
-  for await (const line of file.stream(`${root}/a/text`, { as: "lines" })) lines.push(line);
+  for await (const line of file.streamRead(`${root}/a/text`, { as: "lines" })) lines.push(line);
   check(lines.join("|") === "one|twé", `stream lines: got ${lines.join("|")}`);
 
   const large = "0123456789".repeat(20_000);
   await file.write(`${root}/large`, large);
-  await file.write(`${root}/piped`, file.stream(`${root}/large`, { as: "bytes" }));
+  await file.write(`${root}/piped`, file.streamRead(`${root}/large`, { as: "bytes" }));
   check((await file.read(`${root}/piped`)) === large, "write a stream");
-  for await (const piece of file.stream(`${root}/large`)) {
+  for await (const piece of file.streamRead(`${root}/large`)) {
     check(large.startsWith(piece), "first piece");
     break;
   }
+
+  const opened = file.streamWrite(`${root}/report`, { whenExists: "throw" });
+  await opened.write("one\n");
+  await opened.write(file.streamRead(`${root}/large`));
+  await opened[Symbol.asyncDispose]();
+  check((await file.read(`${root}/report`)) === `one\n${large}`, "keep a file open to write to it");
+  const report = file.streamRead(`${root}/report`, { as: "lines" });
+  const rows = report[Symbol.asyncIterator]();
+  check((await rows.next()).value === "one", "take a line by hand");
+  await report[Symbol.asyncDispose]();
+  check((await rows.next()).done === true, "dispose of a stream");
+  await entry.remove(`${root}/report`);
 
   await entry.copy(`${root}/a/text`, `${root}/a/text`, { whenExists: "replace" });
   await entry.copy(`${root}/a/text`, `${root}/large-copy`);
@@ -103,7 +115,7 @@ export async function checkSteps(
   await entry.remove(`${root}/piped`);
   check((await namesIn(root)) === "a,moved", "move and remove");
   const streamed: string[] = [];
-  for await (const { name, kind } of directory.stream(root)) streamed.push(`${name}:${kind}`);
+  for await (const { name, kind } of directory.streamList(root)) streamed.push(`${name}:${kind}`);
   check(streamed.toSorted().join() === "a:directory,moved:directory", "stream a directory");
 
   const controller = new AbortController();
@@ -111,7 +123,7 @@ export async function checkSteps(
   check((await file.read(`${root}/a/text`, { signal })) === "one\ntwé", "read with a signal");
   const seen: string[] = [];
   const stopped = async (): Promise<void> => {
-    for await (const line of file.stream(`${root}/a/text`, { as: "lines", signal })) {
+    for await (const line of file.streamRead(`${root}/a/text`, { as: "lines", signal })) {
       seen.push(line);
       controller.abort("stop");
     }

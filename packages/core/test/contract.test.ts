@@ -103,27 +103,27 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     });
   });
 
-  describe("file.stream", () => {
+  describe("file.streamRead", () => {
     test("gives a large file in pieces, without cutting a character", async () => {
       const text = "aé".repeat(60_000);
       await filesystem.file.write(at("large.txt"), text);
-      const pieces = await collect(filesystem.file.stream(at("large.txt")));
+      const pieces = await collect(filesystem.file.streamRead(at("large.txt")));
       expect(pieces.length).toBeGreaterThan(1);
       expect(pieces.join("")).toBe(text);
 
-      const raw = await collect(filesystem.file.stream(at("large.txt"), { as: "bytes" }));
+      const raw = await collect(filesystem.file.streamRead(at("large.txt"), { as: "bytes" }));
       expect(raw.length).toBeGreaterThan(1);
       expect(Buffer.concat(raw).toString()).toBe(text);
     });
 
     test("gives lines without their ends", async () => {
       await filesystem.file.write(at("lines.txt"), "one\r\ntwo\n\nlast");
-      const lines = filesystem.file.stream(at("lines.txt"), { as: "lines" });
+      const lines = filesystem.file.streamRead(at("lines.txt"), { as: "lines" });
       expect(await collect(lines)).toEqual(["one", "two", "", "last"]);
       expect(await collect(lines)).toEqual(["one", "two", "", "last"]);
 
       await filesystem.file.write(at("ended.txt"), "one\ntwo\n");
-      expect(await collect(filesystem.file.stream(at("ended.txt"), { as: "lines" }))).toEqual([
+      expect(await collect(filesystem.file.streamRead(at("ended.txt"), { as: "lines" }))).toEqual([
         "one",
         "two",
       ]);
@@ -131,15 +131,15 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
 
     test("gives nothing for an empty file, and U+FFFD for a character cut at the end", async () => {
       await filesystem.file.write(at("nothing"), "");
-      expect(await collect(filesystem.file.stream(at("nothing")))).toEqual([]);
-      expect(await collect(filesystem.file.stream(at("nothing"), { as: "lines" }))).toEqual([]);
+      expect(await collect(filesystem.file.streamRead(at("nothing")))).toEqual([]);
+      expect(await collect(filesystem.file.streamRead(at("nothing"), { as: "lines" }))).toEqual([]);
       await filesystem.file.write(at("cut"), bytes(0xc3));
-      expect(await collect(filesystem.file.stream(at("cut")))).toEqual(["\ufffd"]);
+      expect(await collect(filesystem.file.streamRead(at("cut")))).toEqual(["\ufffd"]);
     });
 
     test("can be left early", async () => {
       await filesystem.file.write(at("lines.txt"), "one\ntwo\nthree");
-      for await (const line of filesystem.file.stream(at("lines.txt"), { as: "lines" })) {
+      for await (const line of filesystem.file.streamRead(at("lines.txt"), { as: "lines" })) {
         expect(line).toBe("one");
         break;
       }
@@ -147,12 +147,12 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     });
 
     test("fails when the loop starts", async () => {
-      const missing = filesystem.file.stream(at("missing"));
-      await expectFailure(() => collect(missing), "notFound", "file.stream");
+      const missing = filesystem.file.streamRead(at("missing"));
+      await expectFailure(() => collect(missing), "notFound", "file.streamRead");
       await expectFailure(
-        () => collect(filesystem.file.stream(at("empty"))),
+        () => collect(filesystem.file.streamRead(at("empty"))),
         "notAFile",
-        "file.stream",
+        "file.streamRead",
       );
     });
   });
@@ -185,7 +185,7 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       );
       await filesystem.file.write(at("pieces.txt"), piecesOf("c"));
       expect(await filesystem.file.read(at("pieces.txt"))).toBe("ébc");
-      await filesystem.file.write(at("copy.txt"), filesystem.file.stream(at("pieces.txt")));
+      await filesystem.file.write(at("copy.txt"), filesystem.file.streamRead(at("pieces.txt")));
       expect(await filesystem.file.read(at("copy.txt"))).toBe("ébc");
     });
 
@@ -208,6 +208,127 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       await expectFailure(() => write("empty", "append"), "notAFile", "file.write");
       await expectFailure(() => write("empty", "replace"), "notAFile", "file.write");
       await expectFailure(() => write("empty", "throw"), "alreadyExists", "file.write");
+    });
+  });
+
+  describe("file.streamWrite", () => {
+    test("keeps a file open for several writes, then closes it", async () => {
+      {
+        await using opened = filesystem.file.streamWrite(at("new.txt"));
+        await opened.write("é");
+        await opened.write(bytes(0x62));
+        await opened.write(piecesOf<string | Uint8Array>("c", bytes(0x64)));
+        expect(await filesystem.file.read(at("new.txt"))).toBe("ébcd");
+      }
+      const appended = filesystem.file.streamWrite(at("new.txt"));
+      await appended.write("e");
+      await appended.dispose();
+      expect(await filesystem.file.read(at("new.txt"))).toBe("ébcde");
+    });
+
+    test("looks at an existing file once, when it opens it", async () => {
+      const replacing = filesystem.file.streamWrite(at("hello.txt"), { whenExists: "replace" });
+      expect(await filesystem.file.read(at("hello.txt"))).toBe("héllo");
+      await replacing.write("a");
+      await replacing.write("b");
+      await replacing.dispose();
+      expect(await filesystem.file.read(at("hello.txt"))).toBe("ab");
+
+      const creating = filesystem.file.streamWrite(at("new.txt"), { whenExists: "throw" });
+      await creating.write("a");
+      await creating.write("b");
+      await creating.dispose();
+      expect(await filesystem.file.read(at("new.txt"))).toBe("ab");
+    });
+
+    test("creates, or empties, a file nothing is written to", async () => {
+      await filesystem.file.streamWrite(at("new.txt")).dispose();
+      expect(await filesystem.file.read(at("new.txt"))).toBe("");
+      await filesystem.file.streamWrite(at("hello.txt")).dispose();
+      expect(await filesystem.file.read(at("hello.txt"))).toBe("héllo");
+      await filesystem.file.streamWrite(at("hello.txt"), { whenExists: "replace" }).dispose();
+      expect(await filesystem.file.read(at("hello.txt"))).toBe("");
+      await expectFailure(
+        () => filesystem.file.streamWrite(at("no/file")).dispose(),
+        "notFound",
+        "file.streamWrite",
+      );
+    });
+
+    test("writes in the order of the calls, and closes after them", async () => {
+      const opened = filesystem.file.streamWrite(at("new.txt"));
+      await Promise.all([
+        opened.write(piecesOf("a", "b", "c")),
+        opened.write("d"),
+        opened.write(piecesOf("e")),
+        opened.dispose(),
+        opened.dispose(),
+      ]);
+      expect(await filesystem.file.read(at("new.txt"))).toBe("abcde");
+      const error = await expectFailure(() => opened.write("f"), "other", "file.streamWrite");
+      expect(error.message).toContain("it is already disposed");
+      expect(await filesystem.file.read(at("new.txt"))).toBe("abcde");
+    });
+
+    test("fails where a file can't be, leaving nothing to close", async () => {
+      const cases = [
+        ["no/file", "append", "notFound"],
+        ["empty", "replace", "notAFile"],
+        ["hello.txt", "throw", "alreadyExists"],
+      ] as const;
+      for (const [path, whenExists, reason] of cases) {
+        const opened = filesystem.file.streamWrite(at(path), { whenExists });
+        await expectFailure(() => opened.write("x"), reason, "file.streamWrite");
+        await opened.dispose();
+      }
+      expect(await names("")).toEqual(["empty", "hello.txt", "pictures"]);
+    });
+
+    test("goes on after a content that failed", async () => {
+      const failure = new Error("source failed");
+      async function* failing(): AsyncGenerator<string> {
+        yield "a";
+        throw failure;
+      }
+      await using opened = filesystem.file.streamWrite(at("new.txt"));
+      expect(await errorOf(() => opened.write(failing()))).toBe(failure);
+      await opened.write("b");
+      expect(await filesystem.file.read(at("new.txt"))).toBe("ab");
+    });
+  });
+
+  describe("disposing of a stream", () => {
+    test("ends what was started by hand, and refuses the rest", async () => {
+      const { file, directory } = filesystem;
+      await file.write(at("lines"), "one\ntwo\n");
+      const streams = [
+        [file.streamRead(at("lines"), { as: "lines" }), "one", "file.streamRead"],
+        [file.streamRead(at("hello.txt")), "héllo", "file.streamRead"],
+        [
+          directory.streamList(at("empty/..")),
+          expect.objectContaining({ name: expect.any(String) }),
+          "directory.streamList",
+        ],
+      ] as const;
+      for (const [stream, first, operation] of streams) {
+        const pieces = stream[Symbol.asyncIterator]();
+        expect((await pieces.next()).value).toEqual(first);
+        await stream.dispose();
+        await stream.dispose();
+        expect(await pieces.next()).toEqual({ done: true, value: undefined });
+        await expectFailure(() => collect<unknown>(stream), "other", operation);
+      }
+    });
+
+    test("happens at the end of its scope, and changes nothing for a finished loop", async () => {
+      let pieces: AsyncIterator<string>;
+      {
+        await using stream = filesystem.file.streamRead(at("hello.txt"));
+        expect(await collect(stream)).toEqual(["héllo"]);
+        expect(await collect(stream)).toEqual(["héllo"]);
+        pieces = stream[Symbol.asyncIterator]();
+      }
+      expect(await pieces.next()).toEqual({ done: true, value: undefined });
     });
   });
 
@@ -246,7 +367,7 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     });
   });
 
-  describe("directory.list and directory.stream", () => {
+  describe("directory.list and directory.streamList", () => {
     const expected = [
       { name: "empty", kind: "directory" },
       { name: "hello.txt", kind: "file" },
@@ -255,7 +376,7 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
 
     test("give the direct content, list sorting it", async () => {
       expect(await filesystem.directory.list(root)).toEqual(expected);
-      const items = await collect(filesystem.directory.stream(root));
+      const items = await collect(filesystem.directory.streamList(root));
       expect(items).toHaveLength(3);
       expect(items).toEqual(expect.arrayContaining(expected));
     });
@@ -265,9 +386,9 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       await expectFailure(() => directory.list(at("missing")), "notFound", "directory.list");
       await expectFailure(() => directory.list(at("hello.txt")), "notADirectory", "directory.list");
       await expectFailure(
-        () => collect(directory.stream(at("hello.txt"))),
+        () => collect(directory.streamList(at("hello.txt"))),
         "notADirectory",
-        "directory.stream",
+        "directory.streamList",
       );
     });
   });
@@ -460,8 +581,10 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       const { file, directory, entry } = filesystem;
       await file.write(at("large"), piecesOf(large, "end"), { signal });
       expect(await file.read(at("large"), { signal })).toBe(`${large}end`);
-      expect((await collect(file.stream(at("large"), { signal }))).join("")).toBe(`${large}end`);
-      expect(await collect(directory.stream(at("pictures"), { signal }))).toHaveLength(2);
+      expect((await collect(file.streamRead(at("large"), { signal }))).join("")).toBe(
+        `${large}end`,
+      );
+      expect(await collect(directory.streamList(at("pictures"), { signal }))).toHaveLength(2);
       await entry.copy(at("pictures"), at("copy"), { withDescendants: true, signal });
       await entry.move(at("copy"), at("moved"), { signal });
       expect(await names("moved")).toEqual(["2024", "cat.bin"]);
@@ -472,14 +595,16 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       controller.abort(reason);
       const calls = [
         () => file.read(at("hello.txt"), { signal }),
-        () => collect(file.stream(at("hello.txt"), { signal })),
+        () => collect(file.streamRead(at("hello.txt"), { signal })),
         () => file.write(at("hello.txt"), "x", { signal }),
         () => file.write(at("new"), piecesOf("x"), { signal }),
-        () => collect(directory.stream(root, { signal })),
+        () => file.streamWrite(at("new"), { signal }).write("x"),
+        () => collect(directory.streamList(root, { signal })),
         () => entry.copy(at("hello.txt"), at("new"), { signal }),
         () => entry.move(at("hello.txt"), at("new"), { signal }),
       ];
       for (const call of calls) expect(await errorOf(call)).toBe(reason);
+      await file.streamWrite(at("new"), { signal }).dispose();
       expect(await names("")).toEqual(["empty", "hello.txt", "pictures"]);
       expect(await file.read(at("hello.txt"))).toBe("héllo");
     });
@@ -488,7 +613,7 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       await filesystem.file.write(at("lines"), "one\ntwo\nthree\n");
       const seen: string[] = [];
       const read = async (): Promise<void> => {
-        for await (const line of filesystem.file.stream(at("lines"), { as: "lines", signal })) {
+        for await (const line of filesystem.file.streamRead(at("lines"), { as: "lines", signal })) {
           seen.push(line);
           controller.abort(reason);
         }
@@ -497,15 +622,33 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       expect(seen).toEqual(["one"]);
     });
 
+    test("stops an open file, which still closes", async () => {
+      const opened = filesystem.file.streamWrite(at("new"), { signal });
+      await opened.write("a");
+      const waiting = opened.write(
+        (async function* () {
+          yield "b";
+          await Promise.resolve();
+          controller.abort(reason);
+          yield "c";
+        })(),
+      );
+      const next = opened.write("d");
+      expect(await errorOf(() => waiting)).toBe(reason);
+      expect(await errorOf(() => next)).toBe(reason);
+      await opened.dispose();
+      expect(await filesystem.file.read(at("new"))).toBe("ab");
+    });
+
     test("lets a loop stop by itself", async () => {
-      for await (const text of filesystem.file.stream(at("hello.txt"), { signal })) {
+      for await (const text of filesystem.file.streamRead(at("hello.txt"), { signal })) {
         expect(text).toBe("héllo");
         break;
       }
       await expectFailure(
-        () => collect(filesystem.file.stream(at("missing"), { signal })),
+        () => collect(filesystem.file.streamRead(at("missing"), { signal })),
         "notFound",
-        "file.stream",
+        "file.streamRead",
       );
     });
 
@@ -546,11 +689,18 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     const invalid = (value: unknown): never => value as never;
     const calls: [() => unknown, string][] = [
       [() => file.read(""), 'file.read path must be a path: a string that isn\'t empty, not ""'],
-      [() => file.stream(invalid(1)), "file.stream path must be a path"],
+      [() => file.streamRead(invalid(1)), "file.streamRead path must be a path"],
       [() => file.write(invalid(undefined), "x"), "file.write path"],
+      [() => file.streamWrite(""), "file.streamWrite path"],
+      [() => file.streamWrite("a", invalid(1)), "file.streamWrite options must be an object"],
+      [
+        () => file.streamWrite("a", { whenExists: invalid("keep") }),
+        'file.streamWrite option whenExists must be "append", "replace" or "throw"',
+      ],
+      [() => file.streamWrite("a").write(invalid(1)), "content must be a string or a Uint8Array"],
       [() => directory.create(""), "directory.create path"],
       [() => directory.list(""), "directory.list path"],
-      [() => directory.stream(""), "directory.stream path"],
+      [() => directory.streamList(""), "directory.streamList path"],
       [() => entry.getInfo(""), "entry.getInfo path"],
       [() => entry.move("", "a"), "entry.move source"],
       [() => entry.move("a", ""), "entry.move destination"],
@@ -563,8 +713,8 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       ],
       [() => file.read("a", invalid("bytes")), "The file.read options must be an object"],
       [
-        () => file.stream("a", { as: invalid(null) }),
-        'The file.stream option as must be "text", "bytes" or "lines", not null',
+        () => file.streamRead("a", { as: invalid(null) }),
+        'The file.streamRead option as must be "text", "bytes" or "lines", not null',
       ],
       [
         () => file.write("a", "x", { whenExists: invalid("keep") }),
@@ -583,13 +733,17 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
       ],
       ...[
         () => file.read("a", { signal: invalid("stop") }),
-        () => file.stream("a", { signal: invalid({}) }),
+        () => file.streamRead("a", { signal: invalid({}) }),
         () => file.write("a", "x", { signal: invalid(null) }),
-        () => directory.stream("a", { signal: invalid(1) }),
+        () => file.streamWrite("a", { signal: invalid(1) }),
+        () => directory.streamList("a", { signal: invalid(1) }),
         () => entry.move("a", "b", { signal: invalid(1) }),
         () => entry.copy("a", "b", { signal: invalid(1) }),
       ].map((call): [() => unknown, string] => [call, "option signal must be an AbortSignal"]),
-      [() => directory.stream("a", invalid(1)), "directory.stream options must be an object"],
+      [
+        () => directory.streamList("a", invalid(1)),
+        "directory.streamList options must be an object",
+      ],
       [() => directory.create("a", invalid(true)), "directory.create options must be an object"],
       [
         () => entry.move("a", "b", { whenExists: invalid("keep") }),

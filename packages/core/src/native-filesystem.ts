@@ -1,7 +1,8 @@
 import type { Abortable } from "node:events";
 import type { Dirent } from "node:fs";
 import { assertNotAborted } from "./abort.ts";
-import type { IFilesystemBackend } from "./backend.ts";
+import type { IFileHandle, IFilesystem } from "./filesystem.ts";
+import { disposable } from "./disposable.ts";
 import { EntryError } from "./errors.ts";
 import {
   assertOutside,
@@ -41,7 +42,7 @@ async function makeDirectory(
 }
 
 /** The system's filesystem, through `node:fs`. */
-export class NativeFilesystem implements IFilesystemBackend {
+export class NativeFilesystem implements IFilesystem {
   readonly #node: INodeModules;
   readonly #fs: INodeModules["fs"]["promises"];
 
@@ -71,13 +72,23 @@ export class NativeFilesystem implements IFilesystemBackend {
     content: Uint8Array | AsyncIterable<Uint8Array>,
     whenExists: "append" | "replace" | "throw",
   ): Promise<void> {
-    const handle = await this.#fs.open(path, FLAGS[whenExists]);
+    const handle = await this.openFile(path, whenExists);
     try {
-      if (content instanceof Uint8Array) await writeAll(handle, content);
-      else for await (const piece of content) await writeAll(handle, piece);
+      await handle.write(content);
     } finally {
-      await handle.close();
+      await handle.dispose();
     }
+  }
+
+  async openFile(path: string, whenExists: "append" | "replace" | "throw"): Promise<IFileHandle> {
+    const handle = await this.#fs.open(path, FLAGS[whenExists]);
+    return {
+      write: async (content) => {
+        if (content instanceof Uint8Array) await writeAll(handle, content);
+        else for await (const piece of content) await writeAll(handle, piece);
+      },
+      ...disposable(() => handle.close()),
+    };
   }
 
   async createDirectory(

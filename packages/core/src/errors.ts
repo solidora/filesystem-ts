@@ -67,7 +67,7 @@ export class FilesystemError extends Error {
   }
 }
 
-/** Why a backend refuses an operation, before the operation's name and path are added to it. */
+/** Why a filesystem refuses an operation, before the operation's name and path are added to it. */
 export class EntryError extends Error {
   readonly reason: FilesystemErrorReason;
   readonly detail: string | undefined;

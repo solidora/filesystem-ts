@@ -64,35 +64,51 @@ expect(await filesystem.file.read("archive.txt")).toBe("first\nsecond\n");
 
 A provider has three groups of operations. `entry` holds those that work the same on a file and on a directory.
 
-| Operation                   | What it does                                                                                                          |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `file.read(path, { as })`   | The whole file, as `"text"` (default) or `"bytes"`                                                                    |
-| `file.stream(path, { as })` | The file piece by piece, as `"text"` (default), `"bytes"` or `"lines"`                                                |
-| `file.write(path, content)` | Writes text, bytes, or a stream of them. `whenExists`: `"append"`, `"replace"`, `"throw"`                             |
-| `directory.create(path)`    | Creates a directory; with `{ withAncestors: true }`, the missing ones above it too. `whenExists`: `"throw"`, `"keep"` |
-| `directory.list(path)`      | The `{ name, kind }` of each entry, sorted by name                                                                    |
-| `directory.stream(path)`    | The same one at a time, in no promised order                                                                          |
-| `entry.getInfo(path)`       | `kind`, `modifiedTimestamp`, `permissions`, and the `size` of a file                                                  |
-| `entry.move(from, to)`      | Moves or renames. `whenExists`: `"throw"`, `"replace"`                                                                |
-| `entry.copy(from, to)`      | Copies content and permissions; a directory needs `{ withDescendants: true }`. `whenExists` as `move`                 |
-| `entry.remove(path)`        | Removes a file or an empty directory; any with `{ withDescendants: true }`. `whenMissing`: `"throw"`, `"ignore"`      |
+| Operation                       | What it does                                                                                                          |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `file.read(path, { as })`       | The whole file, as `"text"` (default) or `"bytes"`                                                                    |
+| `file.streamRead(path, { as })` | The file piece by piece, as `"text"` (default), `"bytes"` or `"lines"`                                                |
+| `file.write(path, content)`     | Writes text, bytes, or a stream of them. `whenExists`: `"append"`, `"replace"`, `"throw"`                             |
+| `file.streamWrite(path)`        | Keeps the file open, to `write` to it several times. `whenExists` as `write`, looked up once                          |
+| `directory.create(path)`        | Creates a directory; with `{ withAncestors: true }`, the missing ones above it too. `whenExists`: `"throw"`, `"keep"` |
+| `directory.list(path)`          | The `{ name, kind }` of each entry, sorted by name                                                                    |
+| `directory.streamList(path)`    | The same one at a time, in no promised order                                                                          |
+| `entry.getInfo(path)`           | `kind`, `modifiedTimestamp`, `permissions`, and the `size` of a file                                                  |
+| `entry.move(from, to)`          | Moves or renames. `whenExists`: `"throw"`, `"replace"`                                                                |
+| `entry.copy(from, to)`          | Copies content and permissions; a directory needs `{ withDescendants: true }`. `whenExists` as `move`                 |
+| `entry.remove(path)`            | Removes a file or an empty directory; any with `{ withDescendants: true }`. `whenMissing`: `"throw"`, `"ignore"`      |
 
-For each option, the first value is the default. Paths are absolute, or relative to the current directory.
+The verb alone does everything in one call; with `stream` in front, it works piece by piece. For each option, the first value is the default. Paths are absolute, or relative to the current directory.
 
 Code that needs one operation asks for its narrow role, e.g. `IFileReader<"text">`, `IDirectoryLister` or `IEntryRemover`.
 
 ### Large files and directories
 
-`stream` never holds everything in memory, and `write` takes what it gives:
+`streamRead` and `streamList` never hold everything in memory, and `write` takes what they give:
 
 ```ts
-for await (const line of filesystem.file.stream("access.log", { as: "lines" })) count(line);
-for await (const { name } of filesystem.directory.stream("cache")) visit(name);
+for await (const line of filesystem.file.streamRead("access.log", { as: "lines" })) count(line);
+for await (const { name } of filesystem.directory.streamList("cache")) visit(name);
 
-await filesystem.file.write("all.log", filesystem.file.stream("today.log", { as: "bytes" }));
+await filesystem.file.write("all.log", filesystem.file.streamRead("today.log", { as: "bytes" }));
 ```
 
-The file is opened when the loop starts, and closed when it ends, even early.
+The file or directory is opened when the loop starts, and closed when it ends, even early.
+
+`streamWrite` keeps a file open for content your code produces over time. The file is opened by the first `write`, and closed at the end of the scope, even after an error:
+
+```ts
+await using report = filesystem.file.streamWrite("report.csv", { whenExists: "replace" });
+await report.write("name,size\n");
+for (const { name, size } of photos) await report.write(`${name},${size}\n`);
+```
+
+Without `await using`, call `dispose()`. The other two have it as well, for pieces taken by hand rather than with a loop:
+
+```ts
+await using lines = filesystem.file.streamRead("report.csv", { as: "lines" });
+const { value: header } = await lines[Symbol.asyncIterator]().next();
+```
 
 ### Text
 
@@ -104,7 +120,7 @@ Both use the system's own calls, which are fast and don't go through your progra
 
 ### Stopping an operation
 
-`file.read`, `file.stream`, `file.write`, `directory.stream`, `entry.copy` and `entry.move` take a `signal`:
+`file.read`, `file.streamRead`, `file.write`, `file.streamWrite`, `directory.streamList`, `entry.copy` and `entry.move` take a `signal`:
 
 ```ts
 await filesystem.file.read("access.log", { signal: AbortSignal.timeout(5_000) });
@@ -208,7 +224,7 @@ createFilesystemProvider()
   .create();
 ```
 
-`times` is how many calls fail before the operation works again; without it, they all do. A failure for the path itself comes before one for every path. `entry.move` and `entry.copy` take `from` instead of `path`.
+`times` is how many calls fail before the operation works again; without it, they all do. `after` is how many work before the first failure, e.g. for a disk that becomes full; each `write` of a `file.streamWrite` counts as a call. A failure for the path itself comes before one for every path. `entry.move` and `entry.copy` take `from` instead of `path`.
 
 ## Compatibility
 

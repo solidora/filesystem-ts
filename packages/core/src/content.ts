@@ -2,7 +2,7 @@ import { untilAborted } from "./abort.ts";
 import { ForeignError } from "./errors.ts";
 import type { FileContent, FileStreamFormat } from "./types.ts";
 
-/** How much of a file `stream` reads at once, in bytes. */
+/** How much of a file `streamRead` reads at once, in bytes. */
 export const PIECE_LENGTH = 65_536;
 
 /** Decodes a whole UTF-8 content, keeping a byte order mark as Node does. */
@@ -27,7 +27,7 @@ async function* encodePieces(pieces: AsyncIterable<unknown>): AsyncGenerator<Uin
   }
 }
 
-/** What a backend writes for `content`: all its bytes, or its pieces until `signal` is aborted. */
+/** What a filesystem writes for `content`: all its bytes, or its pieces until `signal` is aborted. */
 export function toBytes(
   content: FileContent,
   signal: AbortSignal | undefined,
@@ -67,7 +67,7 @@ async function* lines(pieces: AsyncIterable<Uint8Array>): AsyncGenerator<string>
 export const streamAs: Readonly<
   Record<
     FileStreamFormat,
-    (pieces: AsyncIterable<Uint8Array>) => AsyncIterable<string | Uint8Array>
+    (pieces: AsyncGenerator<Uint8Array>) => AsyncGenerator<string | Uint8Array>
   >
 > = {
   text: textPieces,

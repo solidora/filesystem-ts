@@ -7,12 +7,14 @@ import {
 import {
   createFilesystemProvider as createNative,
   type FilesystemOperation,
+  type IDisposableStream,
   type IDirectoryItem,
   type IFileReader,
   type IFilesystemProvider,
-  type IFileStreamer,
+  type IFileStreamReader,
   type IInitialEntries,
   type INativeFilesystemOptions,
+  type IOpenWritableFile,
 } from "../src/index.ts";
 
 // These tests run in the type checker (`vp check`): each @ts-expect-error must stay an error.
@@ -38,13 +40,21 @@ test("a result has the type of its format", () => {
   expectTypeOf(() =>
     filesystem.file.read("a", { as: "bytes" }),
   ).returns.resolves.toEqualTypeOf<Uint8Array>();
-  expectTypeOf(() => filesystem.file.stream("a")).returns.toEqualTypeOf<AsyncIterable<string>>();
-  expectTypeOf(() => filesystem.file.stream("a", { as: "bytes" })).returns.toEqualTypeOf<
-    AsyncIterable<Uint8Array>
+  expectTypeOf(() => filesystem.file.streamRead("a")).returns.toEqualTypeOf<
+    IDisposableStream<string>
   >();
-  expectTypeOf(() => filesystem.file.stream("a", { as: "lines" })).returns.toEqualTypeOf<
-    AsyncIterable<string>
+  expectTypeOf(() => filesystem.file.streamRead("a", { as: "bytes" })).returns.toEqualTypeOf<
+    IDisposableStream<Uint8Array>
   >();
+  expectTypeOf(() => filesystem.file.streamRead("a", { as: "lines" })).returns.toEqualTypeOf<
+    IDisposableStream<string>
+  >();
+  expectTypeOf(() => filesystem.directory.streamList("a")).returns.toEqualTypeOf<
+    IDisposableStream<IDirectoryItem>
+  >();
+  expectTypeOf(() => filesystem.file.streamWrite("a")).returns.toEqualTypeOf<IOpenWritableFile>();
+  expectTypeOf<IDisposableStream<string>>().toExtend<AsyncDisposable>();
+  expectTypeOf<IOpenWritableFile>().toExtend<AsyncDisposable>();
   expectTypeOf(() => filesystem.directory.list("a")).returns.resolves.toEqualTypeOf<
     readonly IDirectoryItem[]
   >();
@@ -56,8 +66,8 @@ test("a result has the type of its format", () => {
     expectTypeOf(() =>
       filesystem.file.read("a", { as: "bytes", signal }),
     ).returns.resolves.toEqualTypeOf<Uint8Array>();
-    expectTypeOf(() => filesystem.file.stream("a", { signal })).returns.toEqualTypeOf<
-      AsyncIterable<string>
+    expectTypeOf(() => filesystem.file.streamRead("a", { signal })).returns.toEqualTypeOf<
+      IDisposableStream<string>
     >();
     // @ts-expect-error only a stream gives lines
     await filesystem.file.read("a", { as: "lines" });
@@ -71,10 +81,10 @@ test("a result has the type of its format", () => {
 test("the roles are narrow", () => {
   expectTypeOf<IFilesystemProvider["file"]>().toExtend<IFileReader<"text">>();
   expectTypeOf<IFilesystemProvider["file"]>().toExtend<IFileReader<"bytes">>();
-  expectTypeOf<IFilesystemProvider["file"]>().toExtend<IFileStreamer<"lines">>();
+  expectTypeOf<IFilesystemProvider["file"]>().toExtend<IFileStreamReader<"lines">>();
   expectTypeOf<IFileReader<"text">>().not.toExtend<IFileReader<"bytes">>();
   expectTypeOf<IFileReader<"text">>().not.toExtend<IFileReader>();
-  expectTypeOf<IFileStreamer<"text">>().not.toExtend<IFileStreamer<"lines">>();
+  expectTypeOf<IFileStreamReader<"text">>().not.toExtend<IFileStreamReader<"lines">>();
 
   expectTypeOf((texts: IFileReader<"text">, raw: IFileReader<"bytes">) => {
     expectTypeOf(texts.read("a")).resolves.toEqualTypeOf<string>();
@@ -91,11 +101,12 @@ test("the roles are narrow", () => {
 test("operations have a full name", () => {
   expectTypeOf<FilesystemOperation>().toEqualTypeOf<
     | "file.read"
-    | "file.stream"
+    | "file.streamRead"
     | "file.write"
+    | "file.streamWrite"
     | "directory.create"
     | "directory.list"
-    | "directory.stream"
+    | "directory.streamList"
     | "entry.getInfo"
     | "entry.move"
     | "entry.copy"
