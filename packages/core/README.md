@@ -230,6 +230,12 @@ createFilesystemProvider()
 
 [See compatibility](https://solidora.github.io/typescript/#compatibility)
 
+In TypeScript, streams are typed with `Symbol.asyncDispose`. Add `"esnext.disposable"` to your `lib`, unless it already has `"esnext"` or your project uses a recent `@types/node`:
+
+```json
+{ "compilerOptions": { "lib": ["es2022", "esnext.disposable"] } }
+```
+
 ## License
 
 [MIT](https://github.com/solidora/filesystem-ts/blob/main/LICENSE)
