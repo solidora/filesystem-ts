@@ -11,7 +11,7 @@
 
 `@solidora/filesystem` makes the filesystem an injectable dependency. Code that needs files receives a provider instead of importing `node:fs`. The system's files in production. Files in memory in tests, with the failures you declare: a full disk, a refused permission.
 
-ESM and CommonJS, tree-shakable, without dependencies, for Node, Deno and Bun. The in-memory provider also runs in browsers and Workers.
+ESM and CommonJS, tree-shakable, without dependencies, for Node, Deno and Bun. Files kept in memory also work in browsers and Workers.
 
 **`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES; use it with caution!**
 
@@ -178,7 +178,27 @@ A file or directory can have its own `whenExists`. If writing fails halfway, wha
 
 `withInitialEntriesFor({ path: "data", whenMissing }, …)` says what to do when the starting directory itself doesn't exist: `"createWithAncestors"` (default), `"create"` it alone, or `"throw"`.
 
-It needs `node:fs`, so Node, Deno or Bun. In browsers the package loads, and `create()` throws a `TypeError`.
+The disk needs `node:fs`, so Node, Deno or Bun. In browsers the package loads, and `create()` throws a `TypeError`, unless files are kept in memory.
+
+### In memory
+
+`withStorage(inMemory())` keeps the files in memory instead, on every runtime: temporary files, or a server whose disk is read-only.
+
+```ts
+import { createFilesystemProvider, inMemory } from "@solidora/filesystem";
+
+createFilesystemProvider()
+  .asNative((native) =>
+    native
+      .withStorage(inMemory())
+      .withInitialEntriesFor("/data", (entries) => entries.withDirectory({ path: "cache" })),
+  )
+  .create();
+```
+
+Each `create()` starts from the initial entries alone. Paths use `/` on every system, and relative ones start from `/`. The files last as long as the provider, and take as much memory as their content.
+
+In tests, prefer the arranged provider: it can fail on demand, and its dates don't change from one run to the next.
 
 ## Arranged provider
 

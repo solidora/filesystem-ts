@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { createFilesystemProvider as createDeterministicProvider } from "../src/deterministic.ts";
 import {
   createFilesystemProvider,
+  inMemory,
   type FilesystemErrorReason,
   type IFilesystemProvider,
   type IInitialEntries,
@@ -19,7 +20,7 @@ interface IMode {
   readonly end: (root: string) => void;
 }
 
-// Both modes promise the same behavior: every test here runs on the disk and in memory.
+// They all promise the same behavior: every test here runs on the disk and in memory.
 const modes: Record<string, IMode> = {
   native: {
     root: () => mkdtempSync(join(tmpdir(), "solidora-filesystem-")),
@@ -28,6 +29,14 @@ const modes: Record<string, IMode> = {
         .asNative((native) => native.withInitialEntriesFor(root, entries))
         .create(),
     end: (root) => rmSync(root, { recursive: true }),
+  },
+  "native in memory": {
+    root: () => "/work",
+    start: (root, entries) =>
+      createFilesystemProvider()
+        .asNative((native) => native.withStorage(inMemory()).withInitialEntriesFor(root, entries))
+        .create(),
+    end: () => {},
   },
   arranged: {
     root: () => "/work",

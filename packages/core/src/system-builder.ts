@@ -17,10 +17,16 @@ import {
   type INativeSettings,
 } from "./native-initial-entries.ts";
 import { assertNodeModules, type INodeModules } from "./node-modules.ts";
+import {
+  assertStorage,
+  type IMemoryStorage,
+  type INativeStart,
+  type IOpenableStorage,
+} from "./storage.ts";
 import type { IFilesystemProvider } from "./types.ts";
 import { assertObject, assertOneOf, configureWith } from "./validation.ts";
 
-/** What to do with each kind of initial entry that is already on the disk. */
+/** What to do with each kind of initial entry that already exists. */
 export interface IExistingEntriesBehavior {
   /** For files. Default `"throw"`. */
   readonly file?: ExistingFileBehavior;
@@ -28,13 +34,13 @@ export interface IExistingEntriesBehavior {
   readonly directory?: ExistingDirectoryBehavior;
 }
 
-/** A file to write to the disk. */
+/** A file to start with. */
 export interface INativeInitialFile extends IInitialFile {
   /** What to do when this file exists. Default: what `withExistingEntries()` says. */
   readonly whenExists?: ExistingFileBehavior;
 }
 
-/** A directory to create on the disk. */
+/** A directory to start with. */
 export interface INativeInitialDirectory extends IInitialDirectory {
   /** What to do when this directory exists. Default: what `withExistingEntries()` says. */
   readonly whenExists?: ExistingDirectoryBehavior;
@@ -43,7 +49,7 @@ export interface INativeInitialDirectory extends IInitialDirectory {
 /** `asNative()`'s options. */
 export interface INativeFilesystemOptions {
   /**
-   * Declares entries of `directory` for `create()` to write to the disk, e.g.
+   * Declares entries of `directory` for `create()` to write, e.g.
    * `withInitialEntriesFor("data", (entries) => entries.withDirectory({ path: "logs" }))`. A string
    * is short for `{ path }`; the directory itself may exist already. Calls add up.
    * @throws {TypeError} If `directory` is invalid, or `configure` is not a function returning the
@@ -56,8 +62,7 @@ export interface INativeFilesystemOptions {
     ) => IInitialEntries<INativeInitialFile, INativeInitialDirectory>,
   ): INativeFilesystemOptions;
   /**
-   * What to do with initial entries that are already on the disk and have no `whenExists` of their
-   * own: one behavior for files and directories, or one for each. Default `"throw"`, before
+   * What to do with initial entries that already exist and have no `whenExists` of their own: one behavior for files and directories, or one for each. Default `"throw"`, before
    * anything is written. A file in place of a directory, or the reverse, always throws. The last
    * call wins.
    * @throws {TypeError} If `behavior` is invalid.
@@ -67,14 +72,23 @@ export interface INativeFilesystemOptions {
   ): INativeFilesystemOptions;
 }
 
+/** What `asNative()`'s function receives: its options, with the storage to choose first. */
+export interface INativeFilesystemStorageOptions extends INativeFilesystemOptions {
+  /**
+   * Where to keep the files: `inMemory()`. Default: the disk, through `node:fs`.
+   * @throws {TypeError} If `storage` is not one of this package's storages.
+   */
+  withStorage(storage: IMemoryStorage): INativeFilesystemOptions;
+}
+
 /** Builds a native filesystem provider. */
 export interface INativeFilesystemProviderBuilder {
   /**
-   * Builds the filesystem provider, after writing the initial entries to the disk, if any. If
+   * Builds the filesystem provider, after writing the initial entries to its storage, if any. If
    * writing one fails, those already written stay.
    * @throws {FilesystemError} If the initial entries can't be written.
    * @throws {TypeError} If initial entries contradict each other, e.g. a path is declared twice,
-   * or the runtime has no `node:fs`, as browsers.
+   * or the files go to the disk and the runtime has no `node:fs`, as browsers.
    */
   create(): IFilesystemProvider;
 }
@@ -82,13 +96,14 @@ export interface INativeFilesystemProviderBuilder {
 /** Starts building a native filesystem provider: pick the mode first. */
 export interface IFilesystemProviderBuilder {
   /**
-   * Uses the system's filesystem, through `node:fs`. `configure` can declare files and directories
-   * to start with, e.g. `(native) => native.withInitialEntriesFor("data", entries)`.
+   * Uses the system's filesystem, through `node:fs`, or the storage `configure` chooses, e.g.
+   * `(native) => native.withStorage(inMemory())`. `configure` can also declare files and
+   * directories to start with, e.g. `(native) => native.withInitialEntriesFor("data", entries)`.
    * @throws {TypeError} If `configure` is not a function, or returns something other than the
    * options it was given.
    */
   asNative(
-    configure?: (native: INativeFilesystemOptions) => INativeFilesystemOptions,
+    configure?: (native: INativeFilesystemStorageOptions) => INativeFilesystemOptions,
   ): INativeFilesystemProviderBuilder;
 }
 
@@ -115,6 +130,17 @@ const readers = {
 class NativeFilesystemOptions {
   readonly groups: IInitialGroup<FileSettings, DirectorySettings>[] = [];
   existing: IExistingDefaults = { file: "throw", directory: "throw" };
+  storage: IOpenableStorage;
+
+  constructor(storage: IOpenableStorage) {
+    this.storage = storage;
+  }
+
+  withStorage(storage: unknown): this {
+    assertStorage(storage);
+    this.storage = storage;
+    return this;
+  }
 
   withInitialEntriesFor(directory: unknown, configure: unknown): this {
     this.groups.push(readInitialGroup(directory, configure, readers));
@@ -138,36 +164,38 @@ class NativeFilesystemOptions {
 
 const NATIVE_EXAMPLE = '(native) => native.withInitialEntriesFor("data", entries)';
 
-class NativeFilesystemProviderBuilder implements INativeFilesystemProviderBuilder {
-  readonly #node: INodeModules;
-  readonly #groups: readonly IInitialGroup<FileSettings, DirectorySettings>[];
-  readonly #existing: IExistingDefaults;
+/** The disk, through the Node modules `node`. */
+const onDisk = (node: INodeModules): IOpenableStorage => ({
+  open({ groups, existing }) {
+    assertNodeModules(node);
+    new InitialEntriesWriter(node, existing).write(planInitialEntries(groups, node.path));
+    return new NativeFilesystem(node);
+  },
+});
 
-  constructor(node: INodeModules, { groups, existing }: NativeFilesystemOptions) {
-    this.#node = node;
-    this.#groups = [...groups];
-    this.#existing = existing;
+class NativeFilesystemProviderBuilder implements INativeFilesystemProviderBuilder {
+  readonly #storage: IOpenableStorage;
+  readonly #start: INativeStart;
+
+  constructor({ storage, groups, existing }: NativeFilesystemOptions) {
+    this.#storage = storage;
+    this.#start = { groups: [...groups], existing };
   }
 
   create(): IFilesystemProvider {
-    const node = this.#node;
-    assertNodeModules(node);
-    new InitialEntriesWriter(node, this.#existing).write(
-      planInitialEntries(this.#groups, node.path),
-    );
-    return createProvider(new NativeFilesystem(node));
+    return createProvider(this.#storage.open(this.#start));
   }
 }
 
-/** Starts building a native filesystem provider on the Node modules `node`. */
+/** Starts building a native filesystem provider, on the Node modules `node` by default. */
 export function createNativeFilesystemProvider(node: INodeModules): IFilesystemProviderBuilder {
   return {
     asNative(configure) {
-      const options = new NativeFilesystemOptions();
+      const options = new NativeFilesystemOptions(onDisk(node));
       if (configure !== undefined) {
         configureWith("asNative", configure, options, NATIVE_EXAMPLE);
       }
-      return new NativeFilesystemProviderBuilder(node, options);
+      return new NativeFilesystemProviderBuilder(options);
     },
   };
 }
