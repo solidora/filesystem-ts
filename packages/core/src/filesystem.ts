@@ -9,9 +9,9 @@ export interface IFileHandle extends IAsyncDisposable {
 /**
  * The operations a mode implements, on valid arguments. They throw the system's own errors or
  * `EntryError`s, which the provider turns into `FilesystemError`s. A signal is not aborted yet when
- * they start.
+ * they start. `TInfo` is what `getInfo` gives.
  */
-export interface IFilesystem {
+export interface IFilesystem<TInfo = EntryInfo> {
   read(path: string, signal: AbortSignal | undefined): Promise<Uint8Array>;
   streamBytes(path: string): AsyncIterable<Uint8Array>;
   /** Writes in one call, creating the file if needed: faster than opening it for a single write. */
@@ -30,7 +30,7 @@ export interface IFilesystem {
   /** In any order. */
   list(path: string): Promise<IDirectoryItem[]>;
   streamItems(path: string): AsyncIterable<IDirectoryItem>;
-  getInfo(path: string): Promise<EntryInfo>;
+  getInfo(path: string): Promise<TInfo>;
   move(
     from: string,
     to: string,

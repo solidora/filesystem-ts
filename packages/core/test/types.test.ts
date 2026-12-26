@@ -5,11 +5,15 @@ import {
   type ITimestampClock,
 } from "../src/deterministic.ts";
 import {
+  browserStorage,
   createFilesystemProvider as createNative,
   inMemory,
+  type BrowserEntryInfo,
+  type EntryInfo,
   type FilesystemOperation,
   type IDisposableStream,
   type IDirectoryItem,
+  type IEntryInspector,
   type IFileReader,
   type IFilesystemProvider,
   type IFileStreamReader,
@@ -134,6 +138,34 @@ test("the storage is chosen first, and once", () => {
     native.withStorage(inMemory()).withStorage(inMemory());
     // @ts-expect-error not a storage
     native.withStorage({});
+  }).toBeFunction();
+});
+
+test("only the browser's entries lack what a browser doesn't know", () => {
+  expectTypeOf(async (native: INativeFilesystemStorageOptions) => {
+    const kept = createNative()
+      .asNative((options) => options.withStorage(browserStorage()))
+      .create();
+    expectTypeOf(kept).toEqualTypeOf<IFilesystemProvider<BrowserEntryInfo>>();
+    const inRam = createNative()
+      .asNative((options) => options.withStorage(inMemory()))
+      .create();
+    expectTypeOf(inRam).toEqualTypeOf<IFilesystemProvider>();
+
+    const info = await kept.entry.getInfo("a");
+    expectTypeOf(info.permissions).toEqualTypeOf<undefined>();
+    if (info.kind === "file") expectTypeOf(info.modifiedTimestamp).toEqualTypeOf<number>();
+    else expectTypeOf(info.modifiedTimestamp).toEqualTypeOf<undefined>();
+
+    expectTypeOf(kept.file).toEqualTypeOf(inRam.file);
+    expectTypeOf(kept.entry).not.toExtend<IEntryInspector>();
+    expectTypeOf(kept.entry).toExtend<IEntryInspector<EntryInfo | BrowserEntryInfo>>();
+    expectTypeOf(inRam.entry).toExtend<IEntryInspector<EntryInfo | BrowserEntryInfo>>();
+
+    // @ts-expect-error create() can't write entries in a browser
+    native.withStorage(browserStorage()).withInitialEntriesFor("a", (entries) => entries);
+    // @ts-expect-error there is only one storage
+    native.withStorage(browserStorage()).withStorage(inMemory());
   }).toBeFunction();
 });
 

@@ -1,6 +1,7 @@
 /**
  * Native filesystem providers: files and directories of the system, through `node:fs`, with
- * `createFilesystemProvider().asNative()`, or kept in memory with `withStorage(inMemory())`.
+ * `createFilesystemProvider().asNative()`, or kept in memory with `withStorage(inMemory())`,
+ * or in the browser with `withStorage(browserStorage())`.
  * @module
  */
 import * as fs from "node:fs";
@@ -17,6 +18,7 @@ export function createFilesystemProvider(): IFilesystemProviderBuilder {
 
 export * from "./common.ts";
 export type {
+  IBrowserFilesystemOptions,
   IExistingEntriesBehavior,
   IFilesystemProviderBuilder,
   INativeFilesystemOptions,
@@ -25,6 +27,6 @@ export type {
   INativeInitialDirectory,
   INativeInitialFile,
 } from "./system-builder.ts";
-export { inMemory } from "./storage.ts";
-export type { IMemoryStorage } from "./storage.ts";
+export { browserStorage, inMemory } from "./storage.ts";
+export type { IBrowserStorage, IMemoryStorage } from "./storage.ts";
 export type { ExistingDirectoryBehavior, ExistingFileBehavior } from "./native-initial-entries.ts";
