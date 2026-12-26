@@ -5,7 +5,7 @@ import { EntryError, type FilesystemErrorReason } from "./errors.ts";
 import { GrowableBytes } from "./growable-bytes.ts";
 import type { IPathRules } from "./initial-entries.ts";
 import { permissionsOf } from "./permissions.ts";
-import { namesOf } from "./posix-path.ts";
+import { contains, namesOf } from "./posix-path.ts";
 import type { EntryInfo, IDirectoryItem, IEntryPermissions } from "./types.ts";
 
 interface IFileNode {
@@ -128,9 +128,6 @@ function assertKept(existing: EntryNode, whenExists: "throw" | "keep"): void {
     throw new EntryError("alreadyExists");
   }
 }
-
-const contains = (directory: string, path: string): boolean =>
-  `${path}/`.startsWith(directory === "/" ? "/" : `${directory}/`);
 
 async function append(
   file: IFileNode,

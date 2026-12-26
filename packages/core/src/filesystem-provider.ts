@@ -23,10 +23,10 @@ const byName = ({ name: a }: { name: string }, { name: b }: { name: string }): n
   a < b ? -1 : 1;
 
 /** Offers `filesystem`'s operations as a provider: checks their arguments and names their errors. */
-export function createProvider(
-  filesystem: IFilesystem,
+export function createProvider<TInfo>(
+  filesystem: IFilesystem<TInfo>,
   guard: OperationGuard = () => {},
-): IFilesystemProvider {
+): IFilesystemProvider<TInfo> {
   const run = async <T>(
     operation: FilesystemOperation,
     action: () => Promise<T>,
@@ -140,7 +140,7 @@ export function createProvider(
     },
   };
 
-  const entry: IEntryOperations = {
+  const entry: IEntryOperations<TInfo> = {
     getInfo: async (path) => {
       assertPath("The entry.getInfo path", path);
       return run("entry.getInfo", () => filesystem.getInfo(path), path);
