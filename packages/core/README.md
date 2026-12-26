@@ -11,7 +11,7 @@
 
 `@solidora/filesystem` makes the filesystem an injectable dependency. Code that needs files receives a provider instead of importing `node:fs`. The system's files in production. Files in memory in tests, with the failures you declare: a full disk, a refused permission.
 
-ESM and CommonJS, tree-shakable, without dependencies, for Node, Deno and Bun. Files kept in memory also work in browsers and Workers.
+ESM and CommonJS, tree-shakable, without dependencies, for Node, Deno and Bun. Browsers keep files in their own storage, and files kept in memory work everywhere.
 
 **`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES; use it with caution!**
 
@@ -178,7 +178,32 @@ A file or directory can have its own `whenExists`. If writing fails halfway, wha
 
 `withInitialEntriesFor({ path: "data", whenMissing }, …)` says what to do when the starting directory itself doesn't exist: `"createWithAncestors"` (default), `"create"` it alone, or `"throw"`.
 
-The disk needs `node:fs`, so Node, Deno or Bun. In browsers the package loads, and `create()` throws a `TypeError`, unless files are kept in memory.
+The disk needs `node:fs`, so Node, Deno or Bun. In browsers the package loads, and `create()` throws a `TypeError`, unless files are kept in the browser or in memory.
+
+### In the browser
+
+`withStorage(browserStorage())` keeps the files in the browser, from one visit to the next:
+
+```ts
+import { browserStorage, createFilesystemProvider } from "@solidora/filesystem";
+
+const filesystem = createFilesystemProvider()
+  .asNative((native) => native.withStorage(browserStorage()))
+  .create();
+await filesystem.directory.create("/drafts", { whenExists: "keep" });
+await filesystem.file.write("/drafts/today.txt", "Dear all,", { whenExists: "replace" });
+```
+
+They are in the [private file system](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) of the page's origin, which all its pages and workers share. Paths use `/`, and relative ones start from `/`. A few things differ from the disk:
+
+- There are no initial entries, as `create()` doesn't wait for them to be written.
+- `entry.getInfo` gives `undefined` for `permissions`, and for a directory's `modifiedTimestamp`: browsers have neither. The types say so, for this storage only.
+- What is written shows when the file is closed: at the end of `file.write`, or when `file.streamWrite` is disposed of. While a `streamWrite` is open, don't write to the same file elsewhere: the last one closed wins. Several `file.write` at once lose nothing.
+- Appending copies the file first: for many small additions to a large file, prefer one `streamWrite`.
+- Moving a directory copies it where the browser can't move it, as in Chrome.
+- A full storage gives the reason `"noSpace"`. The browser may clear the storage when it runs out of space, unless the page asks for [`navigator.storage.persist()`](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/persist).
+
+`create()` throws a `TypeError` where the storage is missing: outside of browsers, on pages without HTTPS (except `localhost`), and in Safari before 26.
 
 ### In memory
 

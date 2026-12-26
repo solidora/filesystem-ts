@@ -283,13 +283,38 @@ export interface IOtherInfo extends IEntryInfoBase {
 /** What `getInfo` returns: `size` is there once `kind` is known to be `"file"`. */
 export type EntryInfo = IFileInfo | IDirectoryInfo | IOtherInfo;
 
-/** Describes entries. */
-export interface IEntryInspector {
+/** What `getInfo` tells about a file kept with `browserStorage()`. */
+export interface IBrowserFileInfo {
+  /** The entry is a file. */
+  readonly kind: "file";
+  /** The size of its content, in bytes. */
+  readonly size: number;
+  /** Last content change, in whole milliseconds since the Unix epoch. */
+  readonly modifiedTimestamp: number;
+  /** Browsers have no permissions. */
+  readonly permissions: undefined;
+}
+
+/** What `getInfo` tells about a directory kept with `browserStorage()`. */
+export interface IBrowserDirectoryInfo {
+  /** The entry is a directory. */
+  readonly kind: "directory";
+  /** Browsers don't date directories. */
+  readonly modifiedTimestamp: undefined;
+  /** Browsers have no permissions. */
+  readonly permissions: undefined;
+}
+
+/** What `getInfo` returns with `browserStorage()`. */
+export type BrowserEntryInfo = IBrowserFileInfo | IBrowserDirectoryInfo;
+
+/** Describes entries, as `TInfo`: it depends on where they are kept. */
+export interface IEntryInspector<TInfo = EntryInfo> {
   /**
    * Describes a file or directory without reading its content.
    * @throws {FilesystemError} If there is nothing at `path`, or it can't be described.
    */
-  readonly getInfo: (path: string) => Promise<EntryInfo>;
+  readonly getInfo: (path: string) => Promise<TInfo>;
 }
 
 /** Options of `move`. The original stays when its signal is aborted. */
@@ -363,20 +388,20 @@ export interface IEntryRemover {
 }
 
 /** Every operation that works the same on a file and on a directory. */
-export interface IEntryOperations
-  extends IEntryInspector, IEntryMover, IEntryCopier, IEntryRemover {}
+export interface IEntryOperations<TInfo = EntryInfo>
+  extends IEntryInspector<TInfo>, IEntryMover, IEntryCopier, IEntryRemover {}
 
 /**
  * A filesystem provider. Paths are absolute, or relative to the current directory; symbolic links
- * are followed.
+ * are followed. `TInfo` is what `entry.getInfo` returns.
  */
-export interface IFilesystemProvider {
+export interface IFilesystemProvider<TInfo = EntryInfo> {
   /** Reads and writes files. */
   readonly file: IFileOperations;
   /** Creates and lists directories. */
   readonly directory: IDirectoryOperations;
   /** Describes, moves, copies and removes files and directories alike. */
-  readonly entry: IEntryOperations;
+  readonly entry: IEntryOperations<TInfo>;
 }
 
 /** An operation by its full name, e.g. `"file.write"` or `"entry.remove"`. */

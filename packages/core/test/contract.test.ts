@@ -1,26 +1,46 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { createFilesystemProvider as createDeterministicProvider } from "../src/deterministic.ts";
 import {
+  browserStorage,
   createFilesystemProvider,
   inMemory,
+  type BrowserEntryInfo,
+  type EntryInfo,
   type FilesystemErrorReason,
   type IFilesystemProvider,
   type IInitialEntries,
 } from "../src/index.ts";
+import { startBrowser } from "./fake-browser.ts";
 import { collect, errorOf, expectFailure, piecesOf } from "./helpers.ts";
 
 type Declare = (entries: IInitialEntries) => IInitialEntries;
 
+type AnyProvider = IFilesystemProvider<EntryInfo | BrowserEntryInfo>;
+
 interface IMode {
   readonly root: () => string;
-  readonly start: (root: string, entries: Declare) => IFilesystemProvider;
+  readonly start: (root: string, entries: Declare) => AnyProvider | Promise<AnyProvider>;
   readonly end: (root: string) => void;
+  /** Whether what is written to an open file only shows once it is closed. */
+  readonly showsAtClose?: boolean;
+  /** Whether the mode has no initial entries of its own, nor permissions. */
+  readonly bare?: boolean;
 }
 
-// They all promise the same behavior: every test here runs on the disk and in memory.
+/** Copies the directory `path` of `source`, with all it holds, to `target`. */
+async function copyTree(source: AnyProvider, target: AnyProvider, path: string): Promise<void> {
+  await target.directory.create(path, { withAncestors: true, whenExists: "keep" });
+  for (const { name, kind } of await source.directory.list(path)) {
+    const inner = `${path}/${name}`;
+    if (kind === "directory") await copyTree(source, target, inner);
+    else await target.file.write(inner, await source.file.read(inner, { as: "bytes" }));
+  }
+}
+
+// They all promise the same behavior: every test here runs on the disk, in memory and in a browser.
 const modes: Record<string, IMode> = {
   native: {
     root: () => mkdtempSync(join(tmpdir(), "solidora-filesystem-")),
@@ -38,6 +58,25 @@ const modes: Record<string, IMode> = {
         .create(),
     end: () => {},
   },
+  "native in the browser": {
+    root: () => "/work",
+    start: async (root, entries) => {
+      startBrowser();
+      const filesystem = createFilesystemProvider()
+        .asNative((native) => native.withStorage(browserStorage()))
+        .create();
+      const declared = createFilesystemProvider()
+        .asNative((native) => native.withStorage(inMemory()).withInitialEntriesFor(root, entries))
+        .create();
+      await copyTree(declared, filesystem, root);
+      return filesystem;
+    },
+    end: () => {
+      vi.unstubAllGlobals();
+    },
+    showsAtClose: true,
+    bare: true,
+  },
   arranged: {
     root: () => "/work",
     start: (root, entries) =>
@@ -52,12 +91,12 @@ const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values);
 
 describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
   let root: string;
-  let filesystem: IFilesystemProvider;
+  let filesystem: AnyProvider;
   const at = (path: string): string => `${root}/${path}`;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     root = mode.root();
-    filesystem = mode.start(root, (entries) =>
+    filesystem = await mode.start(root, (entries) =>
       entries
         .withFile({ path: "hello.txt", content: "héllo" })
         .withDirectory({ path: "empty" })
@@ -227,8 +266,10 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
         await opened.write("é");
         await opened.write(bytes(0x62));
         await opened.write(piecesOf<string | Uint8Array>("c", bytes(0x64)));
-        expect(await filesystem.file.read(at("new.txt"))).toBe("ébcd");
+        const shown = await filesystem.file.read(at("new.txt"));
+        expect(shown).toBe(mode.showsAtClose ? "" : "ébcd");
       }
+      expect(await filesystem.file.read(at("new.txt"))).toBe("ébcd");
       const appended = filesystem.file.streamWrite(at("new.txt"));
       await appended.write("e");
       await appended.dispose();
@@ -299,9 +340,10 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
         yield "a";
         throw failure;
       }
-      await using opened = filesystem.file.streamWrite(at("new.txt"));
+      const opened = filesystem.file.streamWrite(at("new.txt"));
       expect(await errorOf(() => opened.write(failing()))).toBe(failure);
       await opened.write("b");
+      await opened.dispose();
       expect(await filesystem.file.read(at("new.txt"))).toBe("ab");
     });
   });
@@ -403,16 +445,16 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
   });
 
   describe("entry.getInfo", () => {
-    test("describes files and directories", async () => {
+    test.skipIf(mode.bare)("describes files and directories", async () => {
       const file = await filesystem.entry.getInfo(at("hello.txt"));
       expect(file).toMatchObject({ kind: "file", size: 6 });
       expect(Number.isInteger(file.modifiedTimestamp)).toBe(true);
-      expect(file.permissions.owner).toMatchObject({ read: true, write: true, execute: false });
+      expect(file.permissions?.owner).toMatchObject({ read: true, write: true, execute: false });
 
       const directory = await filesystem.entry.getInfo(at("empty"));
       expect(directory).toMatchObject({ kind: "directory" });
       expect(directory).not.toHaveProperty("size");
-      expect(directory.permissions.owner).toEqual({ read: true, write: true, execute: true });
+      expect(directory.permissions?.owner).toEqual({ read: true, write: true, execute: true });
     });
 
     test("fails when there is nothing", async () => {
@@ -782,14 +824,14 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
     }
   });
 
-  describe("initial entries", () => {
+  describe.skipIf(mode.bare)("initial entries", () => {
     const declare =
       (entries: Declare, directory = "") =>
       () =>
         mode.start(directory === "" ? root : at(directory), entries);
 
     test("add up, whatever the way they are nested", async () => {
-      filesystem = mode.start(at("new/start"), (entries) =>
+      filesystem = await mode.start(at("new/start"), (entries) =>
         entries
           .withDirectory({ path: "a/b" })
           .withDirectory({ path: "a" }, (inner) =>
@@ -801,7 +843,7 @@ describe.each(Object.entries(modes))("%s mode", (_name, mode) => {
 
     test("keep the content they were declared with", async () => {
       const content = bytes(1);
-      filesystem = mode.start(root, (entries) => {
+      filesystem = await mode.start(root, (entries) => {
         entries.withFile({ path: "own.bin", content });
         content[0] = 2;
         return entries;

@@ -19,11 +19,12 @@ import {
 import { assertNodeModules, type INodeModules } from "./node-modules.ts";
 import {
   assertStorage,
+  type IBrowserStorage,
   type IMemoryStorage,
   type INativeStart,
   type IOpenableStorage,
 } from "./storage.ts";
-import type { IFilesystemProvider } from "./types.ts";
+import type { BrowserEntryInfo, EntryInfo, IFilesystemProvider } from "./types.ts";
 import { assertObject, assertOneOf, configureWith } from "./validation.ts";
 
 /** What to do with each kind of initial entry that already exists. */
@@ -72,25 +73,40 @@ export interface INativeFilesystemOptions {
   ): INativeFilesystemOptions;
 }
 
+declare const browserOptions: unique symbol;
+
+/** `asNative()`'s options with `browserStorage()`: there are none yet. */
+export interface IBrowserFilesystemOptions {
+  /** Type-only mark: never set at runtime. Keeps other options from passing for these. */
+  readonly [browserOptions]: true;
+}
+
 /** What `asNative()`'s function receives: its options, with the storage to choose first. */
 export interface INativeFilesystemStorageOptions extends INativeFilesystemOptions {
   /**
-   * Where to keep the files: `inMemory()`. Default: the disk, through `node:fs`.
+   * Where to keep the files: `inMemory()`, or `browserStorage()`. Default: the disk, through `node:fs`.
    * @throws {TypeError} If `storage` is not one of this package's storages.
    */
   withStorage(storage: IMemoryStorage): INativeFilesystemOptions;
+  /**
+   * Keeps the files in the browser, which takes no initial entries: `create()` doesn't wait, as
+   * writing them there would need.
+   * @throws {TypeError} If `storage` is not one of this package's storages.
+   */
+  withStorage(storage: IBrowserStorage): IBrowserFilesystemOptions;
 }
 
-/** Builds a native filesystem provider. */
-export interface INativeFilesystemProviderBuilder {
+/** Builds a native filesystem provider, whose `entry.getInfo` returns `TInfo`. */
+export interface INativeFilesystemProviderBuilder<TInfo = EntryInfo> {
   /**
    * Builds the filesystem provider, after writing the initial entries to its storage, if any. If
    * writing one fails, those already written stay.
    * @throws {FilesystemError} If the initial entries can't be written.
    * @throws {TypeError} If initial entries contradict each other, e.g. a path is declared twice,
-   * or the files go to the disk and the runtime has no `node:fs`, as browsers.
+   * or the runtime doesn't have the storage: browsers have no `node:fs` for the disk, and only they
+   * have a `browserStorage()`.
    */
-  create(): IFilesystemProvider;
+  create(): IFilesystemProvider<TInfo>;
 }
 
 /** Starts building a native filesystem provider: pick the mode first. */
@@ -105,6 +121,14 @@ export interface IFilesystemProviderBuilder {
   asNative(
     configure?: (native: INativeFilesystemStorageOptions) => INativeFilesystemOptions,
   ): INativeFilesystemProviderBuilder;
+  /**
+   * Keeps the files in the browser: `(native) => native.withStorage(browserStorage())`.
+   * @throws {TypeError} If `configure` is not a function, or returns something other than the
+   * options it was given.
+   */
+  asNative(
+    configure: (native: INativeFilesystemStorageOptions) => IBrowserFilesystemOptions,
+  ): INativeFilesystemProviderBuilder<BrowserEntryInfo>;
 }
 
 const FILE_BEHAVIORS = ["throw", "keep", "replace"] as const;
@@ -127,12 +151,14 @@ const readers = {
   directory: readWhenExists("An initial directory's whenExists", DIRECTORY_BEHAVIORS),
 };
 
+type AnyInfo = EntryInfo | BrowserEntryInfo;
+
 class NativeFilesystemOptions {
   readonly groups: IInitialGroup<FileSettings, DirectorySettings>[] = [];
   existing: IExistingDefaults = { file: "throw", directory: "throw" };
-  storage: IOpenableStorage;
+  storage: IOpenableStorage<AnyInfo>;
 
-  constructor(storage: IOpenableStorage) {
+  constructor(storage: IOpenableStorage<AnyInfo>) {
     this.storage = storage;
   }
 
@@ -173,8 +199,8 @@ const onDisk = (node: INodeModules): IOpenableStorage => ({
   },
 });
 
-class NativeFilesystemProviderBuilder implements INativeFilesystemProviderBuilder {
-  readonly #storage: IOpenableStorage;
+class NativeFilesystemProviderBuilder implements INativeFilesystemProviderBuilder<AnyInfo> {
+  readonly #storage: IOpenableStorage<AnyInfo>;
   readonly #start: INativeStart;
 
   constructor({ storage, groups, existing }: NativeFilesystemOptions) {
@@ -182,20 +208,23 @@ class NativeFilesystemProviderBuilder implements INativeFilesystemProviderBuilde
     this.#start = { groups: [...groups], existing };
   }
 
-  create(): IFilesystemProvider {
+  create(): IFilesystemProvider<AnyInfo> {
     return createProvider(this.#storage.open(this.#start));
   }
 }
 
 /** Starts building a native filesystem provider, on the Node modules `node` by default. */
 export function createNativeFilesystemProvider(node: INodeModules): IFilesystemProviderBuilder {
-  return {
-    asNative(configure) {
-      const options = new NativeFilesystemOptions(onDisk(node));
-      if (configure !== undefined) {
-        configureWith("asNative", configure, options, NATIVE_EXAMPLE);
-      }
-      return new NativeFilesystemProviderBuilder(options);
-    },
-  };
+  function asNative(
+    configure?: (native: INativeFilesystemStorageOptions) => INativeFilesystemOptions,
+  ): INativeFilesystemProviderBuilder;
+  function asNative(
+    configure: (native: INativeFilesystemStorageOptions) => IBrowserFilesystemOptions,
+  ): INativeFilesystemProviderBuilder<BrowserEntryInfo>;
+  function asNative(configure?: unknown): INativeFilesystemProviderBuilder<AnyInfo> {
+    const options = new NativeFilesystemOptions(onDisk(node));
+    if (configure !== undefined) configureWith("asNative", configure, options, NATIVE_EXAMPLE);
+    return new NativeFilesystemProviderBuilder(options);
+  }
+  return { asNative };
 }
