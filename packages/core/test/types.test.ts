@@ -6,6 +6,7 @@ import {
 } from "../src/deterministic.ts";
 import {
   createFilesystemProvider as createNative,
+  inMemory,
   type FilesystemOperation,
   type IDisposableStream,
   type IDirectoryItem,
@@ -14,6 +15,7 @@ import {
   type IFileStreamReader,
   type IInitialEntries,
   type INativeFilesystemOptions,
+  type INativeFilesystemStorageOptions,
   type IOpenWritableFile,
 } from "../src/index.ts";
 
@@ -120,6 +122,18 @@ test("initial entries can be shared by both modes", () => {
   expectTypeOf((native: INativeFilesystemOptions, arrange: IArrangedFilesystemOptions) => {
     native.withInitialEntriesFor("a", shared);
     arrange.withInitialEntriesFor("/a", shared);
+  }).toBeFunction();
+});
+
+test("the storage is chosen first, and once", () => {
+  expectTypeOf((native: INativeFilesystemStorageOptions) => {
+    native.withStorage(inMemory()).withExistingEntries("keep");
+    // @ts-expect-error the storage comes first
+    native.withExistingEntries("keep").withStorage(inMemory());
+    // @ts-expect-error there is only one storage
+    native.withStorage(inMemory()).withStorage(inMemory());
+    // @ts-expect-error not a storage
+    native.withStorage({});
   }).toBeFunction();
 });
 
