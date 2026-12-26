@@ -21,7 +21,7 @@ console.log("list   ", await directory.list("data"));
 console.log("getInfo", await entry.getInfo("data/backup.txt"));
 
 let lines = 0;
-for await (const _line of file.stream("data/journal.txt", { as: "lines" })) lines++;
+for await (const _line of file.streamRead("data/journal.txt", { as: "lines" })) lines++;
 console.log("stream ", lines, "lines");
 
 await entry.remove("data/backup.txt");
