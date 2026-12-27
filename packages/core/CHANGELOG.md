@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/solidora/filesystem-ts/compare/filesystem-v0.2.0...filesystem-v0.2.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **core:** ignore initial entries added after their callback returned ([#18](https://github.com/solidora/filesystem-ts/issues/18)) ([3ec0d6e](https://github.com/solidora/filesystem-ts/commit/3ec0d6e4b78d030879ba8074ea3969afc4c01238))
+
 ## [0.2.0](https://github.com/solidora/filesystem-ts/compare/filesystem-v0.1.0...filesystem-v0.2.0) (2026-12-26)
 
 
