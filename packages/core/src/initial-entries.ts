@@ -134,8 +134,10 @@ const readEntries = <TFile, TDirectory>(
   method: string,
   configure: unknown,
   readers: IDeclarationReaders<TFile, TDirectory>,
-): readonly DeclaredEntry<TFile, TDirectory>[] =>
-  configureWith(method, configure, new InitialEntries(readers), ENTRIES_EXAMPLE).declared;
+): readonly DeclaredEntry<TFile, TDirectory>[] => [
+  // Copied: what the function was given may be kept, and changed later.
+  ...configureWith(method, configure, new InitialEntries(readers), ENTRIES_EXAMPLE).declared,
+];
 
 /** Reads the arguments of `withInitialEntriesFor()`. */
 export function readInitialGroup<TFile, TDirectory>(
