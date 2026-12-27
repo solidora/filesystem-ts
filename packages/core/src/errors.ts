@@ -102,6 +102,18 @@ const reasonByCode: ReadonlyMap<unknown, FilesystemErrorReason> = new Map([
   ["EDQUOT", "noSpace"],
 ]);
 
+/** The reasons of the browsers' errors, which have a name and no code. */
+const reasonByName: ReadonlyMap<unknown, FilesystemErrorReason> = new Map([
+  ["NotFoundError", "notFound"],
+  ["InvalidModificationError", "notEmpty"],
+  ["NotAllowedError", "permissionDenied"],
+  ["SecurityError", "permissionDenied"],
+  ["QuotaExceededError", "noSpace"],
+]);
+
+/** The name of `error`, e.g. `"NotFoundError"`. */
+export const nameOf = (error: unknown): unknown => (error as { name?: unknown } | undefined)?.name;
+
 /** The system error code of `error`, e.g. `"ENOENT"`: Deno 1 only has some in the message. */
 export function codeOf(error: unknown): unknown {
   if (!(error instanceof Error)) return undefined;
@@ -119,6 +131,6 @@ export function toOperationError(
   if (error instanceof EntryError) {
     return new FilesystemError({ reason: error.reason, detail: error.detail, operation, path, to });
   }
-  const reason = reasonByCode.get(codeOf(error)) ?? "other";
+  const reason = reasonByCode.get(codeOf(error)) ?? reasonByName.get(nameOf(error)) ?? "other";
   return new FilesystemError({ reason, operation, path, to, cause: error });
 }

@@ -42,6 +42,25 @@ describe("arranged provider", () => {
     }
   });
 
+  test("ignores entries declared once their function returned", async () => {
+    let late = (): void => {};
+    const builder = createFilesystemProvider().asArranged((arrange) =>
+      arrange.withInitialEntriesFor("/data", (entries) =>
+        entries.withDirectory({ path: "logs" }, (logs) => {
+          late = () => {
+            entries.withFile({ path: "late", content: "" });
+            logs.withFile({ path: "late", content: "" });
+          };
+          return logs;
+        }),
+      ),
+    );
+    late();
+    const provider = builder.create();
+    expect(await names(provider, "/data")).toEqual(["logs"]);
+    expect(await names(provider, "/data/logs")).toEqual([]);
+  });
+
   test("creates a starting directory as whenMissing says", async () => {
     const start = (path: string, whenMissing: "create" | "throw"): Configure => {
       return (arrange) =>

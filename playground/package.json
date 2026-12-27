@@ -8,6 +8,6 @@
     "deterministic": "node deterministic.ts"
   },
   "dependencies": {
-    "@solidora/filesystem": "^0.1.0"
+    "@solidora/filesystem": "0.2.0"
   }
 }

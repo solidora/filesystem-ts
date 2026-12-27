@@ -1,4 +1,3 @@
-import { toOperationError } from "./errors.ts";
 import {
   createFailureGuard,
   readDirectoryFailures,
@@ -12,18 +11,15 @@ import {
 } from "./failures.ts";
 import { createProvider } from "./filesystem-provider.ts";
 import {
-  assertMayCreate,
   planInitialEntries,
   readInitialGroup,
   type IInitialDirectory,
   type IInitialEntries,
   type IInitialFile,
   type IInitialGroup,
-  type InitialStep,
-  type IPathRules,
   type IStartingDirectory,
 } from "./initial-entries.ts";
-import { MemoryFilesystem } from "./memory-filesystem.ts";
+import { startMemoryFilesystem } from "./memory-initial-entries.ts";
 import { posixRules } from "./posix-path.ts";
 import type { IAccessRights, IEntryPermissions, IFilesystemProvider } from "./types.ts";
 import { assertObject, assertPath, configureWith } from "./validation.ts";
@@ -119,7 +115,6 @@ interface IFileSettings extends IDirectorySettings {
 }
 
 type Group = IInitialGroup<IFileSettings, IDirectorySettings>;
-type Step = InitialStep<IFileSettings, IDirectorySettings>;
 
 function readRights(who: string, rights: unknown): IAccessRights {
   assertObject(`The permissions' ${who}`, rights);
@@ -194,21 +189,6 @@ class ArrangedFilesystemOptions {
   }
 }
 
-/** Does what `step` says on `filesystem`. */
-function applyStep(filesystem: MemoryFilesystem, step: Step, { dirname }: IPathRules): void {
-  if (step.kind === "file") {
-    filesystem.ensureDirectory(dirname(step.path));
-    filesystem.addFile(step.path, step.content, step.settings);
-  } else if (step.kind === "directory") {
-    filesystem.ensureDirectory(step.path, step.settings);
-  } else {
-    if (!filesystem.has(step.path)) {
-      assertMayCreate(step.whenMissing, filesystem.has(dirname(step.path)));
-    }
-    filesystem.ensureDirectory(step.path);
-  }
-}
-
 class ArrangedFilesystemProviderBuilder implements IArrangedFilesystemProviderBuilder {
   readonly #groups: readonly Group[];
   readonly #failures: readonly IDeclaredFailure[];
@@ -225,19 +205,12 @@ class ArrangedFilesystemProviderBuilder implements IArrangedFilesystemProviderBu
   create(): IFilesystemProvider {
     const rules = posixRules(this.#currentDirectory);
     const steps = planInitialEntries(this.#groups, rules);
-    // The initial entries are all from the same moment.
-    const started = this.#clock.timestampNow();
-    let now = (): number => started;
-    const filesystem = new MemoryFilesystem(rules, () => now());
-    filesystem.ensureDirectory(this.#currentDirectory);
-    for (const step of steps) {
-      try {
-        applyStep(filesystem, step, rules);
-      } catch (error) {
-        throw toOperationError(error, "directory.create", step.path);
-      }
-    }
-    now = () => this.#clock.timestampNow();
+    const filesystem = startMemoryFilesystem({
+      rules,
+      currentDirectory: this.#currentDirectory,
+      steps,
+      timestampNow: () => this.#clock.timestampNow(),
+    });
 
     const declared = steps.flatMap((step) =>
       step.kind === "start"

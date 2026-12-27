@@ -7,6 +7,8 @@
  */
 
 import type {
+  BrowserEntryInfo,
+  EntryInfo,
   FilesystemError,
   FilesystemErrorReason,
   IFilesystemProvider,
@@ -59,8 +61,9 @@ export async function checkRejects(
 
 /** Goes through every operation, in the new directory `root`. */
 export async function checkSteps(
-  { file, directory, entry }: IFilesystemProvider,
+  { file, directory, entry }: IFilesystemProvider<EntryInfo | BrowserEntryInfo>,
   root: string,
+  hasPermissions = true,
 ): Promise<void> {
   const namesIn = async (path: string): Promise<string> =>
     (await directory.list(path)).map(({ name }) => name).join();
@@ -106,7 +109,7 @@ export async function checkSteps(
 
   const info = await entry.getInfo(`${root}/large`);
   check(info.kind === "file" && info.size === large.length, "getInfo");
-  check(info.permissions.owner.read, "permissions");
+  check(info.permissions?.owner.read === (hasPermissions || undefined), "permissions");
 
   await entry.copy(`${root}/a`, `${root}/copy`, { withDescendants: true });
   check((await namesIn(`${root}/copy`)) === "b,text", "copy");

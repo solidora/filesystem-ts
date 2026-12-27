@@ -12,7 +12,7 @@ export interface INodeModules {
 export function assertNodeModules({ fs }: INodeModules): void {
   if (fs.promises === undefined) {
     throw new TypeError(
-      "The native filesystem needs node:fs, which this runtime doesn't have. @solidora/filesystem/deterministic works everywhere",
+      "The disk needs node:fs, which this runtime doesn't have. withStorage(inMemory()) works everywhere",
     );
   }
 }

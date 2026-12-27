@@ -9,14 +9,34 @@
   <a href="https://solidora.github.io"><img alt="Solidora" src="https://solidora.github.io/solidora-mark.svg" height="128"></a>
 </p>
 
-`@solidora/filesystem` makes the filesystem an injectable dependency. Code that needs files receives a provider instead of importing `node:fs`. The system's files in production. Files in memory in tests, with the failures you declare: a full disk, a refused permission.
+## Solid filesystem. Own space. Better tests.
 
-ESM and CommonJS, tree-shakable, without dependencies, for Node, Deno and Bun. The in-memory provider also runs in browsers and Workers.
+`@solidora/filesystem` is a plain and DI-friendly object that replaces direct calls to `node:fs`: read, write, list, move, copy and remove files and directories.
 
-**`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES; use it with caution!**
+The system's files in production, files in memory in tests.  
+ESM and CommonJS, for Node, Deno and Bun. Browsers keep files in their own storage, and files kept in memory work everywhere.
 
-> [!IMPORTANT]
-> `file.write()` **appends** to an existing file unless you say otherwise, so that losing content is always explicit: replace it with `{ whenExists: "replace" }`.
+**`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES!**
+
+## Philosophy
+
+`@solidora/filesystem` makes the filesystem an explicit, injectable dependency: a single object with operations on files, on directories and on both, swappable per call site.
+
+Files are scoped per call site and never leak into unrelated code, making tests deterministic by design. In a test, the only files are the ones your test declared, and nothing touches the disk. No global patch, no temporary directory to clean up.
+
+Your code says what it needs ("add this to that file") instead of how to do it, and a test declares a full disk or a refused permission instead of having to cause one.
+
+## Features
+
+- **Several modes**: native and arranged (files and failures you declare) - same API for production and tests.
+- **Declared failures**: make any operation fail, on the first call or later, a given number of times.
+- **Several storages**: the disk, the browser's private storage or the memory.
+- **Explicit deletion**: data overwriting or removal is always explicit.
+- **Streams**: read, write and list piece by piece, without holding everything in memory.
+- **One error type**: every failed operation throws a `FilesystemError` with a `reason`, the same in every mode.
+- **Abortable**: long operations take an `AbortSignal`.
+- **Narrow interfaces**: code can ask for only what it uses, such as `IFileReader<"text">`.
+- **Tree-shakable**: no deterministic filesystem providers bundled when not imported.
 
 ## Install
 
@@ -28,207 +48,177 @@ npm install @solidora/filesystem
 deno add jsr:@solidora/filesystem
 ```
 
-## Quick start
+## Usage
 
-```ts
+```typescript
+// PROD: import the default production filesystem provider
 import { createFilesystemProvider, type IFileReader, type IFileWriter } from "@solidora/filesystem";
 
-async function archive(files: IFileReader<"text"> & IFileWriter, path: string) {
-  const text = await files.read(path);
-  await files.write("archive.txt", `${text}\n`); // added to the end
+class Journal {
+  constructor(private readonly files: IFileReader<"text"> & IFileWriter) {}
+
+  async archive(path: string) {
+    const text = await this.files.read(path);
+    await this.files.write("archive.txt", `${text}\n`); // added to the end
+  }
 }
 
+// create a production filesystem provider
 const filesystem = createFilesystemProvider().asNative().create();
-await archive(filesystem.file, "notes.txt");
+const journal = new Journal(filesystem.file);
 ```
 
-In tests, declare the files:
-
-```ts
+```typescript
+// TEST: import the deterministic filesystem provider
 import { createFilesystemProvider } from "@solidora/filesystem/deterministic";
 
-const filesystem = createFilesystemProvider()
+it("adds the notes to the end of the archive", async () => {
+  // create a deterministic filesystem provider
+  const filesystem = createFilesystemProvider()
+    .asArranged((arrange) =>
+      arrange.withInitialEntriesFor("/", (entries) =>
+        entries
+          .withFile({ path: "notes.txt", content: "second" })
+          .withFile({ path: "archive.txt", content: "first\n" }),
+      ),
+    )
+    .create();
+
+  await new Journal(filesystem.file).archive("notes.txt");
+
+  expect(await filesystem.file.read("archive.txt")).toBe("first\nsecond\n");
+});
+```
+
+Similar idea for failures, which are hard to cause on a real disk - a report that must survive a full one:
+
+```typescript
+// PROD: a report service, injected with the native filesystem provider
+import { createFilesystemProvider, FilesystemError, type IFileWriter } from "@solidora/filesystem";
+
+class ReportService {
+  constructor(private readonly files: IFileWriter) {}
+
+  async save(content: string): Promise<"saved" | "diskFull"> {
+    try {
+      await this.files.write("report.txt", content, { whenExists: "replace" });
+      return "saved";
+    } catch (error) {
+      if (error instanceof FilesystemError && error.reason === "noSpace") return "diskFull";
+      throw error;
+    }
+  }
+}
+
+await new ReportService(createFilesystemProvider().asNative().create().file).save("All good.");
+```
+
+```typescript
+// TEST: same service, injected with an arranged provider instead
+it("tells that the disk is full", async () => {
+  const filesystem = createFilesystemProvider()
+    .asArranged((arrange) =>
+      arrange.withFailure({ operation: "file.write", reason: "noSpace", times: 1 }),
+    )
+    .create();
+  const reports = new ReportService(filesystem.file);
+
+  expect(await reports.save("All good.")).toBe("diskFull"); // fails once
+  expect(await reports.save("All good.")).toBe("saved"); // then works again
+});
+```
+
+## Filesystem modes
+
+| Mode                    | Behavior                                           | Typical use                       | Note                                                         |
+| ----------------------- | -------------------------------------------------- | --------------------------------- | ------------------------------------------------------------ |
+| Native                  | The system's files, through `node:fs`              | Production                        | Needs Node, Deno or Bun                                      |
+| Native, browser storage | Files kept by the browser, from visit to visit     | Web pages and their workers       | Needs HTTPS, and Safari 26 or later                          |
+| Native, in memory       | Files that last as long as the provider            | Temporary files, a read-only disk |                                                              |
+| Arranged                | The files and the failures you declared, in memory | Tests                             | Dates come from the given clock or default to the epoch time |
+
+```typescript
+// from "@solidora/filesystem"
+createFilesystemProvider().asNative().create();
+createFilesystemProvider()
+  .asNative((native) => native.withStorage(browserStorage()))
+  .create();
+createFilesystemProvider()
+  .asNative((native) => native.withStorage(inMemory()))
+  .create();
+
+// from "@solidora/filesystem/deterministic"
+createFilesystemProvider()
   .asArranged((arrange) =>
-    arrange.withInitialEntriesFor("/", (entries) =>
-      entries
-        .withFile({ path: "notes.txt", content: "second" })
-        .withFile({ path: "archive.txt", content: "first\n" }),
-    ),
+    arrange
+      .withInitialEntriesFor("/data", (entries) => entries.withDirectory({ path: "cache" }))
+      .withFailure({ operation: "entry.remove", reason: "permissionDenied" }),
   )
   .create();
-await archive(filesystem.file, "notes.txt");
-expect(await filesystem.file.read("archive.txt")).toBe("first\nsecond\n");
 ```
 
-## Operations
+`withInitialEntriesFor()` works on the disk and in memory too, to start with some files and directories.
 
-A provider has three groups of operations. `entry` holds those that work the same on a file and on a directory.
+## Baseline API
 
-| Operation                       | What it does                                                                                                          |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `file.read(path, { as })`       | The whole file, as `"text"` (default) or `"bytes"`                                                                    |
-| `file.streamRead(path, { as })` | The file piece by piece, as `"text"` (default), `"bytes"` or `"lines"`                                                |
-| `file.write(path, content)`     | Writes text, bytes, or a stream of them. `whenExists`: `"append"`, `"replace"`, `"throw"`                             |
-| `file.streamWrite(path)`        | Keeps the file open, to `write` to it several times. `whenExists` as `write`, looked up once                          |
-| `directory.create(path)`        | Creates a directory; with `{ withAncestors: true }`, the missing ones above it too. `whenExists`: `"throw"`, `"keep"` |
-| `directory.list(path)`          | The `{ name, kind }` of each entry, sorted by name                                                                    |
-| `directory.streamList(path)`    | The same one at a time, in no promised order                                                                          |
-| `entry.getInfo(path)`           | `kind`, `modifiedTimestamp`, `permissions`, and the `size` of a file                                                  |
-| `entry.move(from, to)`          | Moves or renames. `whenExists`: `"throw"`, `"replace"`                                                                |
-| `entry.copy(from, to)`          | Copies content and permissions; a directory needs `{ withDescendants: true }`. `whenExists` as `move`                 |
-| `entry.remove(path)`            | Removes a file or an empty directory; any with `{ withDescendants: true }`. `whenMissing`: `"throw"`, `"ignore"`      |
+Every filesystem provider exposes the same three-part surface:
 
-The verb alone does everything in one call; with `stream` in front, it works piece by piece. For each option, the first value is the default. Paths are absolute, or relative to the current directory.
+```typescript
+interface IFilesystemProvider {
+  file: IFileOperations; // read, streamRead, write, streamWrite
+  directory: IDirectoryOperations; // create, list, streamList
+  entry: IEntryOperations; // getInfo, move, copy, remove
+}
+```
 
-Code that needs one operation asks for its narrow role, e.g. `IFileReader<"text">`, `IDirectoryLister` or `IEntryRemover`.
+`file` reads and writes files, as text, bytes or lines.
 
-### Large files and directories
+`directory` creates directories and lists what they contain.
 
-`streamRead` and `streamList` never hold everything in memory, and `write` takes what they give:
+`entry` holds what works the same on a file and on a directory.
 
-```ts
+The verb alone does everything in one call; with `stream` in front, it works piece by piece:
+
+```typescript
 for await (const line of filesystem.file.streamRead("access.log", { as: "lines" })) count(line);
-for await (const { name } of filesystem.directory.streamList("cache")) visit(name);
-
-await filesystem.file.write("all.log", filesystem.file.streamRead("today.log", { as: "bytes" }));
 ```
 
-The file or directory is opened when the loop starts, and closed when it ends, even early.
+What happens to existing content is always an option, and its default never replaces or removes any:
 
-`streamWrite` keeps a file open for content your code produces over time. The file is opened by the first `write`, and closed at the end of the scope, even after an error:
-
-```ts
-await using report = filesystem.file.streamWrite("report.csv", { whenExists: "replace" });
-await report.write("name,size\n");
-for (const { name, size } of photos) await report.write(`${name},${size}\n`);
-```
-
-Without `await using`, call `dispose()`. The other two have it as well, for pieces taken by hand rather than with a loop:
-
-```ts
-await using lines = filesystem.file.streamRead("report.csv", { as: "lines" });
-const { value: header } = await lines[Symbol.asyncIterator]().next();
-```
-
-### Text
-
-Text is UTF-8. As in Node, bytes that are not valid UTF-8 are read as U+FFFD: read files that may not be text as `"bytes"`.
-
-### Moving and copying
-
-Both use the system's own calls, which are fast and don't go through your program. Where the system has none, such as moving to another disk, the content is copied piece by piece, and `move` removes the original once the copy is complete. `whenExists: "replace"` lets `move` replace a file by a file, or an empty directory by a directory; `copy` then replaces files and adds to directories.
-
-### Stopping an operation
-
-`file.read`, `file.streamRead`, `file.write`, `file.streamWrite`, `directory.streamList`, `entry.copy` and `entry.move` take a `signal`:
-
-```ts
-await filesystem.file.read("access.log", { signal: AbortSignal.timeout(5_000) });
-```
-
-Once it is aborted, they throw its reason as is, not a `FilesystemError`. What was already written or copied stays, and so does the original of a move. A call the system has already started, such as the copy of one file, ends first.
+| Operation                    | Option            | Values, default first                 |
+| ---------------------------- | ----------------- | ------------------------------------- |
+| `file.write`, `streamWrite`  | `whenExists`      | `"append"`, `"replace"`, `"throw"`    |
+| `directory.create`           | `whenExists`      | `"throw"`, `"keep"`                   |
+| `entry.move`, `entry.copy`   | `whenExists`      | `"throw"`, `"replace"`                |
+| `entry.copy`, `entry.remove` | `withDescendants` | `false`, `true` for a whole directory |
 
 ## Errors
 
-Every failed operation throws a `FilesystemError`, the same in every mode:
+- `FilesystemError`: a failed operation. Its `reason` is `"notFound"`, `"alreadyExists"`, `"notAFile"`, `"notADirectory"`, `"notEmpty"`, `"permissionDenied"`, `"noSpace"` or `"other"`.
+- `TypeError`: a wrong argument, or a storage that the runtime doesn't have.
 
-```ts
-import { FilesystemError } from "@solidora/filesystem";
+## Learn more
 
-try {
-  await filesystem.file.read("settings.json");
-} catch (error) {
-  if (!(error instanceof FilesystemError) || error.reason !== "notFound") throw error;
-}
-```
-
-- `reason`: `"notFound"`, `"alreadyExists"`, `"notAFile"`, `"notADirectory"`, `"notEmpty"`, `"permissionDenied"`, `"noSpace"`, or `"other"`;
-- `operation`, e.g. `"file.read"`, and `path`;
-- `cause`: the system's own error, if there is one.
-
-A wrong argument throws a `TypeError`.
-
-## Native provider
-
-`createFilesystemProvider().asNative()` uses the system's files, through `node:fs`. It can start by writing files and directories, when `create()` is called:
-
-```ts
-createFilesystemProvider()
-  .asNative((native) =>
-    native
-      .withInitialEntriesFor("data", (entries) =>
-        entries
-          .withFile({ path: "settings.json", content: "{}" })
-          .withDirectory({ path: "logs" }, (logs) =>
-            logs.withFile({ path: "today.log", content: "" }),
-          ),
-      )
-      .withExistingEntries("keep"),
-  )
-  .create();
-```
-
-`withExistingEntries()` says what to do with those that are already on the disk:
-
-- `"throw"` (default), before anything is written;
-- `"keep"` them as they are, adding what is missing;
-- `{ file, directory }` for each kind, where `file` can also be `"replace"`. Directories are never replaced.
-
-A file or directory can have its own `whenExists`. If writing fails halfway, what was written stays.
-
-`withInitialEntriesFor({ path: "data", whenMissing }, …)` says what to do when the starting directory itself doesn't exist: `"createWithAncestors"` (default), `"create"` it alone, or `"throw"`.
-
-It needs `node:fs`, so Node, Deno or Bun. In browsers the package loads, and `create()` throws a `TypeError`.
-
-## Arranged provider
-
-`@solidora/filesystem/deterministic` keeps files in memory. Paths use `/` on every system, and nothing touches the disk. Each `create()` starts again from the declared entries.
-
-```ts
-createFilesystemProvider()
-  .asArranged((arrange) =>
-    arrange
-      .withCurrentDirectory("/home/ana") // "/" by default
-      .withClock(time.clock) // dates the changes; 0 without a clock
-      .withInitialEntriesFor("photos", (entries) =>
-        entries
-          .withFile({ path: "cat.jpg", content: bytes, modifiedTimestamp: 1_767_225_600_000 })
-          .withDirectory({ path: "2026" }),
-      ),
-  )
-  .create();
-```
-
-`withInitialEntriesFor()` works as in native mode, and a function typed `(entries: IInitialEntries) => IInitialEntries` can be given to both. The clock is any `{ timestampNow(): number }`, such as a [`@solidora/time`](https://npmx.dev/package/@solidora/time) provider's `clock`.
-
-`permissions` can be declared on files and directories. They are only what `getInfo` returns: to refuse an operation, declare a failure.
-
-### Failures
-
-A failure can be declared with its file or directory, for a path that may not exist yet, or for every path:
-
-```ts
-createFilesystemProvider()
-  .asArranged((arrange) =>
-    arrange
-      .withInitialEntriesFor("/data", (entries) =>
-        entries.withFile({
-          path: "secret.txt",
-          content: "",
-          failures: [{ operation: "file.read", reason: "permissionDenied" }],
-        }),
-      )
-      .withFailure({ operation: "file.write", path: "/data/report.txt", reason: "noSpace" })
-      .withFailure({ operation: "entry.remove", reason: "other", times: 2 }),
-  )
-  .create();
-```
-
-`times` is how many calls fail before the operation works again; without it, they all do. `after` is how many work before the first failure, e.g. for a disk that becomes full; each `write` of a `file.streamWrite` counts as a call. A failure for the path itself comes before one for every path. `entry.move` and `entry.copy` take `from` instead of `path`.
+- [Guide](https://solidora.github.io/typescript/filesystem/) - Read the guide
+- [API](https://solidora.github.io/typescript/filesystem/api/) - Browse the library API
+- [CONTRIBUTING.md](https://github.com/solidora/.github/blob/main/CONTRIBUTING.md) - reporting bugs/features, workflow, releases (shared by every solidora repository).
+- [DEVELOPMENT.md](https://github.com/solidora/filesystem-ts/blob/main/DEVELOPMENT.md) - development setup and commands for this repository.
+- [CHANGELOG.md](https://github.com/solidora/filesystem-ts/blob/main/packages/core/CHANGELOG.md) - changes log.
 
 ## Compatibility
 
 [See compatibility](https://solidora.github.io/typescript/#compatibility)
+
+## Notes
+
+> [!IMPORTANT]
+> `file.write()` **appends** to an existing file unless you say otherwise, so that losing content is always explicit: replace it with `{ whenExists: "replace" }`.
+
+In TypeScript, streams are typed with `Symbol.asyncDispose`. Add `"esnext.disposable"` to your `lib`, unless it already has `"esnext"` or your project uses a recent `@types/node`:
+
+```json
+{ "compilerOptions": { "lib": ["es2022", "esnext.disposable"] } }
+```
 
 ## License
 
