@@ -51,16 +51,20 @@ interface IBrowserGlobals {
   readonly FileSystemFileHandle?: { readonly prototype: Partial<IBrowserFileHandle> };
 }
 
+const canOpen = ({ navigator }: IBrowserGlobals): boolean =>
+  typeof navigator?.storage?.getDirectory === "function";
+
+/** Safari had the storage long before this way to write to it. */
+const canWrite = ({ FileSystemFileHandle }: IBrowserGlobals): boolean =>
+  typeof FileSystemFileHandle?.prototype.createWritable === "function";
+
 /**
  * The runtime's `navigator`.
  * @throws {TypeError} If it has no private storage to write to.
  */
 export function browserNavigator(): IBrowserNavigator {
-  const { navigator, FileSystemFileHandle } = globalThis as unknown as IBrowserGlobals;
-  const canOpen = typeof navigator?.storage?.getDirectory === "function";
-  // Safari had the storage long before this way to write to it.
-  const canWrite = typeof FileSystemFileHandle?.prototype.createWritable === "function";
-  if (canOpen && canWrite) return navigator as IBrowserNavigator;
+  const globals = globalThis as unknown as IBrowserGlobals;
+  if (canOpen(globals) && canWrite(globals)) return globals.navigator as IBrowserNavigator;
   throw new TypeError(
     "browserStorage() needs the private file system of a recent browser, in a page served over HTTPS or from localhost",
   );
