@@ -16,7 +16,7 @@
 The system's files in production, files in memory in tests.  
 ESM and CommonJS, for Node, Deno and Bun. Browsers keep files in their own storage, and files kept in memory work everywhere.
 
-**`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES; use it with caution!**
+**`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES!**
 
 ## Philosophy
 
