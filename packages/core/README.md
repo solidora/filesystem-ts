@@ -18,9 +18,6 @@ ESM and CommonJS, for Node, Deno and Bun. Browsers keep files in their own stora
 
 **`@solidora/filesystem` is still in a PRE-MAJOR version and subject to BREAKING CHANGES; use it with caution!**
 
-> [!IMPORTANT]
-> `file.write()` **appends** to an existing file unless you say otherwise, so that losing content is always explicit: replace it with `{ whenExists: "replace" }`.
-
 ## Philosophy
 
 `@solidora/filesystem` makes the filesystem an explicit, injectable dependency: a single object with operations on files, on directories and on both, swappable per call site.
@@ -34,10 +31,10 @@ Your code says what it needs ("add this to that file") instead of how to do it, 
 - **Several modes**: native and arranged (files and failures you declare) - same API for production and tests.
 - **Declared failures**: make any operation fail, on the first call or later, a given number of times.
 - **Several storages**: the disk, the browser's private storage or the memory.
-- **Nothing lost by accident**: you say when a file is replaced, or a directory removed with its content.
+- **Explicit deletion**: data overwriting or removal is always explicit.
 - **Streams**: read, write and list piece by piece, without holding everything in memory.
 - **One error type**: every failed operation throws a `FilesystemError` with a `reason`, the same in every mode.
-- **Stoppable**: long operations take an `AbortSignal`.
+- **Abortable**: long operations take an `AbortSignal`.
 - **Narrow interfaces**: code can ask for only what it uses, such as `IFileReader<"text">`.
 - **Tree-shakable**: no deterministic filesystem providers bundled when not imported.
 
@@ -133,12 +130,12 @@ it("tells that the disk is full", async () => {
 
 ## Filesystem modes
 
-| Mode                    | Behavior                                           | Typical use                       | Note                                         |
-| ----------------------- | -------------------------------------------------- | --------------------------------- | -------------------------------------------- |
-| Native                  | The system's files, through `node:fs`              | Production                        | Needs Node, Deno or Bun                      |
-| Native, browser storage | Files kept by the browser, from visit to visit     | Web pages and their workers       | Needs HTTPS, and Safari 26 or later          |
-| Native, in memory       | Files that last as long as the provider            | Temporary files, a read-only disk |                                              |
-| Arranged                | The files and the failures you declared, in memory | Tests                             | Dates come from the clock you give, or are 0 |
+| Mode                    | Behavior                                           | Typical use                       | Note                                                         |
+| ----------------------- | -------------------------------------------------- | --------------------------------- | ------------------------------------------------------------ |
+| Native                  | The system's files, through `node:fs`              | Production                        | Needs Node, Deno or Bun                                      |
+| Native, browser storage | Files kept by the browser, from visit to visit     | Web pages and their workers       | Needs HTTPS, and Safari 26 or later                          |
+| Native, in memory       | Files that last as long as the provider            | Temporary files, a read-only disk |                                                              |
+| Arranged                | The files and the failures you declared, in memory | Tests                             | Dates come from the given clock or default to the epoch time |
 
 ```typescript
 // from "@solidora/filesystem"
@@ -211,6 +208,11 @@ What happens to existing content is always an option, and its default never repl
 ## Compatibility
 
 [See compatibility](https://solidora.github.io/typescript/#compatibility)
+
+## Notes
+
+> [!IMPORTANT]
+> `file.write()` **appends** to an existing file unless you say otherwise, so that losing content is always explicit: replace it with `{ whenExists: "replace" }`.
 
 In TypeScript, streams are typed with `Symbol.asyncDispose`. Add `"esnext.disposable"` to your `lib`, unless it already has `"esnext"` or your project uses a recent `@types/node`:
 
