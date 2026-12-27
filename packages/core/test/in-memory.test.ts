@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
 import { createFilesystemProvider, inMemory, type IInitialEntries } from "../src/index.ts";
 import type { INodeModules } from "../src/node-modules.ts";
-import { createNativeFilesystemProvider } from "../src/system-builder.ts";
+import { createNativeFilesystemProvider } from "../src/native-builder.ts";
 import { errorOf, expectFailure } from "./helpers.ts";
 
 const hello = (entries: IInitialEntries): IInitialEntries =>
