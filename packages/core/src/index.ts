@@ -9,7 +9,7 @@ import * as path from "node:path";
 import {
   createNativeFilesystemProvider,
   type IFilesystemProviderBuilder,
-} from "./system-builder.ts";
+} from "./native-builder.ts";
 
 /** Starts building a native filesystem provider: `asNative()` uses the system's filesystem. */
 export function createFilesystemProvider(): IFilesystemProviderBuilder {
@@ -26,7 +26,7 @@ export type {
   INativeFilesystemStorageOptions,
   INativeInitialDirectory,
   INativeInitialFile,
-} from "./system-builder.ts";
+} from "./native-builder.ts";
 export { browserStorage, inMemory } from "./storage.ts";
 export type { IBrowserStorage, IMemoryStorage } from "./storage.ts";
 export type { ExistingDirectoryBehavior, ExistingFileBehavior } from "./native-initial-entries.ts";

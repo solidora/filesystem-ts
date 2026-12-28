@@ -12,7 +12,7 @@ import {
   type INativeFilesystemOptions,
 } from "../src/index.ts";
 import type { INodeModules } from "../src/node-modules.ts";
-import { createNativeFilesystemProvider } from "../src/system-builder.ts";
+import { createNativeFilesystemProvider } from "../src/native-builder.ts";
 import { collect, errorOf, expectFailure } from "./helpers.ts";
 
 let root: string;
