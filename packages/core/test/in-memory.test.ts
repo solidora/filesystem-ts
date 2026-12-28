@@ -38,9 +38,9 @@ describe("in memory", () => {
     const started = (await entry.getInfo("/hello.txt")).modifiedTimestamp;
     await file.write("/later.txt", "");
     const written = (await entry.getInfo("/later.txt")).modifiedTimestamp;
-    expect([before, started, written, Date.now()]).toEqual(
-      [before, started, written, Date.now()].toSorted((a, b) => a - b),
-    );
+    // Read once: a second reading may already be a millisecond later.
+    const dates = [before, started, written, Date.now()];
+    expect(dates).toEqual(dates.toSorted((a, b) => a - b));
   });
 
   test("never finds an initial entry that exists already", async () => {
