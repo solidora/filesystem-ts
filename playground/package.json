@@ -5,9 +5,13 @@
   "scripts": {
     "start": "npm run native && npm run deterministic",
     "native": "node native.ts",
-    "deterministic": "node deterministic.ts"
+    "deterministic": "node deterministic.ts",
+    "browser": "vite"
   },
   "dependencies": {
     "@solidora/filesystem": "0.2.2"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
   }
 }
