@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/solidora/filesystem-ts/compare/filesystem-v0.2.1...filesystem-v0.2.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **playground:** use the released version ([#22](https://github.com/solidora/filesystem-ts/issues/22)) ([ffe9565](https://github.com/solidora/filesystem-ts/commit/ffe9565a6bb4aeb669c73a80f3e42b2a1a9afbe5)), refs [#21](https://github.com/solidora/filesystem-ts/issues/21)
+
 ## [0.2.1](https://github.com/solidora/filesystem-ts/compare/filesystem-v0.2.0...filesystem-v0.2.1) (2026-12-27)
 
 
