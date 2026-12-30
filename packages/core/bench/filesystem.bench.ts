@@ -66,6 +66,10 @@ describe("arranged provider", () => {
   });
 
   test("create", async ({ bench }) => {
+    await bench("create a provider", () =>
+      createFilesystemProvider()
+        .asArranged((arrange) => arrange)
+        .create()).run();
     await bench("create a provider with 100 files", () => create()).run();
   });
 });
